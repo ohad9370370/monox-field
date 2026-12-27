@@ -1,0 +1,20 @@
+:root {
+  --bg: #f7f7f5;
+  --text: #1a1a1a;
+  --muted: #5c5c5c;
+  font-family: system-ui, "Segoe UI", Arial, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+main {
+  max-inline-size: 40rem;
+  margin-inline: auto;
+  padding: 1.5rem 1rem;
+}
+
+.muted { color: var(--muted); }
