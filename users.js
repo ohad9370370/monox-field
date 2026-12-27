@@ -152,11 +152,12 @@ async function save(form, u, isNew, isSelf) {
   const err = validateUserForm(isNew ? record : { ...record, email: undefined }, isSelf ? me : null);
   if (err) { msg.textContent = err; return; }
 
-  const changes = isNew ? { created: record } : diffUser(u, record);
+  let changes = isNew ? { created: record } : diffUser(u, record);
   // החוקים בודקים הרשאות רק כערך מפורש. רשומה שחסרים בה מפתחות (כמו המנהל
   // הראשון, שנוצר ידנית בקונסולה) נכתבת גם בלי שינוי נראה, כדי להשלים אותם.
   const complete = PERMISSIONS.every((p) => typeof u.perms?.[p.key] === 'boolean');
   if (!isNew && Object.keys(changes).length === 0 && complete) { showList('לא היה מה לשמור'); return; }
+  if (!isNew && Object.keys(changes).length === 0) changes = { permsCompleted: true };
 
   const button = form.querySelector('button[type=submit]');
   button.disabled = true;

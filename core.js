@@ -209,12 +209,20 @@ export function validateCompanyForm(f, existing = []) {
   return '';
 }
 
-// מה השתנה ברשומה — ליומן השינויים. השוואה לפי JSON לשדות מורכבים.
+// JSON שלא תלוי בסדר המפתחות: Firestore מחזיר מפות בסדר שונה ממה שנכתב,
+// ובלי זה כל עריכה נרשמה ביומן כשינוי באנשי הקשר ובמיילים
+function stableJson(v) {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+
+// מה השתנה ברשומה — ליומן השינויים
 export function diffFields(before, after, keys) {
   const out = {};
   for (const k of keys) {
     const a = before?.[k] ?? null, b = after?.[k] ?? null;
-    if (JSON.stringify(a) !== JSON.stringify(b)) out[k] = { from: a, to: b };
+    if (stableJson(a) !== stableJson(b)) out[k] = { from: a, to: b };
   }
   return out;
 }

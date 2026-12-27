@@ -155,6 +155,12 @@ test('diffFields: רק שדות שהשתנו, כולל מערכים', () => {
   assert.deepEqual(diffFields(a, a, ['name', 'contacts']), {});
 });
 
+test('diffFields: סדר מפתחות שונה (כמו ש-Firestore מחזיר) אינו שינוי', () => {
+  const stored = { emails: { billing: '', accounts: 'a@x' }, contacts: [{ phone: '1', id: 'c1', name: 'משה' }] };
+  const form = { emails: { accounts: 'a@x', billing: '' }, contacts: [{ id: 'c1', name: 'משה', phone: '1' }] };
+  assert.deepEqual(diffFields(stored, form, ['emails', 'contacts']), {});
+});
+
 // ---------- ייבוא מהדמו ----------
 import { listFrom, demoDocId, companyFromDemo } from './core.js';
 

@@ -14,7 +14,8 @@ createServer(async (req, res) => {
   try {
     const file = join(root, path.endsWith('/') ? path + 'index.html' : path);
     const body = await readFile(file);
-    res.writeHead(200, { 'Content-Type': (types[extname(file)] || 'application/octet-stream') + '; charset=utf-8' }).end(body);
+    // no-store: בפיתוח רוצים תמיד את הקוד העדכני, בלי מטמון של הדפדפן
+    res.writeHead(200, { 'Content-Type': (types[extname(file)] || 'application/octet-stream') + '; charset=utf-8', 'Cache-Control': 'no-store' }).end(body);
   } catch {
     res.writeHead(404).end('not found');
   }
