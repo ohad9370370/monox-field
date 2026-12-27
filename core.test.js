@@ -154,3 +154,52 @@ test('diffFields: רק שדות שהשתנו, כולל מערכים', () => {
   assert.deepEqual(Object.keys(diffFields(a, b, ['name', 'contacts', 'phone'])), ['contacts']);
   assert.deepEqual(diffFields(a, a, ['name', 'contacts']), {});
 });
+
+// ---------- ייבוא מהדמו ----------
+import { listFrom, demoDocId, companyFromDemo } from './core.js';
+
+test('listFrom: מערך, מערך עם חורים, אובייקט', () => {
+  assert.equal(listFrom([{ a: 1 }, null, { b: 2 }]).length, 2);
+  assert.equal(listFrom({ x: { a: 1 }, y: { b: 2 } }).length, 2);
+  assert.deepEqual(listFrom(null), []);
+});
+
+test('demoDocId: יציב, בלי לוכסן, ונופל לשם כשאין מזהה', () => {
+  assert.equal(demoDocId({ id: 'c17' }), 'c17');
+  assert.equal(demoDocId({ id: 42 }), '42');
+  assert.equal(demoDocId({ id: 'a/b' }), 'a_b');
+  assert.equal(demoDocId({ name: 'אלפא' }), 'noid-אלפא');
+  assert.equal(demoDocId({}), null);
+  assert.equal(demoDocId({ id: '__x' }), null);
+});
+
+test('companyFromDemo: מיפוי מלא, בלי להמציא', () => {
+  const demo = {
+    id: 'c1', name: '  אלפא   כוח אדם ', status: 'active', agent: 'עידו', email: 'a@x.co',
+    sector: 'nursing', phone: '050-1', contacts: [{ name: 'משה', phone: '052' }, null],
+    convertedAt: undefined, rewardHistory: [{ at: '2026-01-01' }],
+  };
+  const r = companyFromDemo(demo, { 'עידו': 'uid-ido' });
+  assert.equal(r.name, 'אלפא כוח אדם');
+  assert.equal(r.domain, 'building');             // אין מחלקה → בנייה, כמו domainOf בדמו
+  assert.equal(r.sector, 'construction');         // nursing לא מתאים לבנייה → ברירת המחדל של בנייה
+  assert.equal(r.stage, 7);                       // status active → 7
+  assert.equal(r.agentUid, 'uid-ido');
+  assert.equal(r.agentName, 'עידו');
+  assert.deepEqual(r.emails, { accounts: 'a@x.co', billing: '' });
+  assert.equal(r.contacts.length, 1);
+  assert.equal(r.contacts[0].id, 'c1');
+  assert.deepEqual(JSON.parse(r.legacy).rewardHistory, demo.rewardHistory); // המקור נשמר
+});
+
+test('companyFromDemo: שלב קיים נשמר; איש שטח לא מוכר → לא משויך', () => {
+  const r = companyFromDemo({ name: 'ב', stage: 5, agent: 'מישהו', domain: 'care', sector: 'hotel', emails: { accounts: 'x', billing: 'y' } }, {});
+  assert.equal(r.stage, 5);
+  assert.equal(r.agentUid, '');
+  assert.equal(r.agentName, '');
+  assert.equal(r.domain, 'care');
+  assert.equal(r.sector, 'hotel');
+  assert.equal(r.emails.billing, 'y');
+  assert.equal(companyFromDemo({ name: 'ג', stage: 99 }).stage, 1);
+  assert.equal(companyFromDemo({ name: 'ד', type: 'existing' }).stage, 7);
+});

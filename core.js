@@ -219,6 +219,59 @@ export function diffFields(before, after, keys) {
   return out;
 }
 
+// ---------- ייבוא מהדמו ----------
+
+// מהדמו: סטטוס ישן → שלב (LEGACY_STAGE_MAP)
+const LEGACY_STAGE = { prospect: 1, contacted: 2, scheduled: 3, attention: 4, active: 7, converted: 7 };
+
+// RTDB מחזיר מערך, מערך עם חורים, או אובייקט — לפי איך שנשמר
+export function listFrom(raw) {
+  return (Array.isArray(raw) ? raw : Object.values(raw || {})).filter((x) => x && typeof x === 'object');
+}
+
+// מזהה מסמך יציב: אותו תאגיד מקבל אותו מזהה בכל הרצה, ולכן ייבוא חוזר לא משכפל
+export function demoDocId(c) {
+  const raw = String(c.id ?? '').trim();
+  const id = raw || `noid-${String(c.name || '').trim()}`;
+  const safe = id.replace(/\//g, '_');
+  return (safe === '.' || safe === '..' || safe.startsWith('__') || safe === 'noid-') ? null : safe.slice(0, 200);
+}
+
+// רשומת דמו → שדות התאגיד החדש. פונקציה טהורה; חותמות הזמן והכותב
+// נוספים בזמן הכתיבה. כללי המיגרציה (האפיון §11.3): לא ממציאה ערכים —
+// מה שלא ידוע נשאר ריק — והרשומה המקורית נשמרת שלמה ב-legacy, כך
+// שאפשר לשחזר כל שדה גם אם המיפוי כאן טעה.
+export function companyFromDemo(c, uidByName = {}) {
+  const str = (v, max = 500) => (v === null || v === undefined ? '' : String(v)).trim().slice(0, max);
+  const domain = DOMAINS[c.domain] ? c.domain : 'building';
+  const stage = Number.isInteger(c.stage) && c.stage >= 1 && c.stage <= 8
+    ? c.stage
+    : (LEGACY_STAGE[c.status] || (c.type === 'existing' ? 7 : 1));
+  const agentUid = (c.agent && uidByName[c.agent]) || '';
+  const emails = c.emails && typeof c.emails === 'object'
+    ? { accounts: str(c.emails.accounts, 120), billing: str(c.emails.billing, 120) }
+    : { accounts: str(c.email, 120), billing: '' };
+  const contacts = listFrom(c.contacts).slice(0, 50).map((p, i) => ({
+    id: str(p.id, 40) || `c${i + 1}`,
+    name: str(p.name, 80), role: str(p.role, 80), phone: str(p.phone, 30), email: str(p.email, 120),
+  }));
+  return {
+    name: str(c.name, 120).replace(/\s+/g, ' ') || '(ללא שם)',
+    domain,
+    sector: fitSector(c.sector, domain),
+    stage,
+    agentUid,
+    agentName: agentUid ? str(c.agent, 60) : '',
+    companyNumber: str(c.companyNumber, 20),
+    address: str(c.address, 200),
+    phone: str(c.phone, 30),
+    emails,
+    contacts,
+    notes: str(c.notes, 5000),
+    legacy: JSON.stringify(c),
+  };
+}
+
 // הודעת שגיאה בעברית לקוד שגיאה של Firebase Auth
 export function authErrorText(code) {
   switch (code) {

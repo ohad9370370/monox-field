@@ -133,4 +133,5 @@ fieldset.contact { display: flex; flex-direction: column; gap: 0.5rem; }
 
 [role="alert"]:empty, [role="status"]:empty { display: none; }
 #msg { color: var(--error); margin: 0; }
+#msg.ok { color: #146c2e; }
 code { font-size: 0.9em; word-break: break-all; }

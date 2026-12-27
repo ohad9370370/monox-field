@@ -60,6 +60,22 @@ function onClick(e) {
   if (act === 'edit') showForm(users.find((u) => u.uid === b.dataset.uid));
   if (act === 'cancel') showList();
   if (act === 'remove') removeAccess(users.find((u) => u.uid === b.dataset.uid));
+  if (act === 'invite') invite(users.find((u) => u.uid === b.dataset.uid), b);
+}
+
+// מייל הזמנה בנפרד מהיצירה: אפשר לפתוח את הצוות עכשיו ולהזמין ביום העלייה
+async function invite(u, button) {
+  if (!u?.email || !confirm(`לשלוח אל ${u.email} מייל לקביעת סיסמה?`)) return;
+  button.disabled = true;
+  const msg = document.getElementById('msg');
+  try {
+    await sendPasswordResetEmail(auth, u.email);
+    msg.className = 'ok';
+    msg.textContent = `נשלח מייל אל ${u.email}`;
+  } catch (e) {
+    msg.textContent = e.code ? authErrorText(e.code) : 'השליחה נכשלה';
+    button.disabled = false;
+  }
 }
 
 function showForm(u) {
@@ -84,8 +100,11 @@ function showForm(u) {
           <label>מזהה קיים (UID)
             <input name="uid" dir="ltr" autocomplete="off">
           </label>
-          <p class="muted">מופיע אצלו במסך "אין לך הרשאה". בלי מזהה — נוצר חשבון חדש, ונשלח אליו מייל לקביעת סיסמה.</p>
-        </details>` : `<p class="muted" dir="ltr">${esc(u.email || '')}</p>`}
+          <p class="muted">מופיע אצלו במסך "אין לך הרשאה". בלי מזהה — נוצר חשבון חדש.</p>
+        </details>
+        <label class="check"><input type="checkbox" name="invite" checked> לשלוח עכשיו מייל לקביעת סיסמה</label>` : `
+        <p class="muted" dir="ltr">${esc(u.email || '')}</p>
+        ${u.email ? `<button type="button" class="secondary" data-act="invite" data-uid="${esc(u.uid)}">שליחת מייל לקביעת סיסמה</button>` : ''}`}
       <label>פרופיל
         <select name="profile">
           ${Object.entries(USER_PROFILES).map(([k, p]) => `<option value="${esc(k)}" ${k === u.profile ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
@@ -169,7 +188,7 @@ async function save(form, u, isNew, isSelf) {
   }
 
   let flash = `${record.name} נשמר/ה`;
-  if (created) {
+  if (created && form.invite.checked) {
     try {
       await sendPasswordResetEmail(auth, record.email);
       flash += `. נשלח מייל לקביעת סיסמה אל ${record.email}`;

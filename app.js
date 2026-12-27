@@ -4,6 +4,7 @@ import { esc, USER_PROFILES, authErrorText, can } from './core.js';
 import { auth, db } from './firebase.js';
 import { renderUsers } from './users.js';
 import { showCompanies, hideCompanies, stopCompanies } from './companies.js';
+import { downloadBackup } from './backup.js';
 
 const root = document.getElementById('app');
 const TITLE = '<h1>מונוקס — ניהול שטח</h1>';
@@ -80,7 +81,7 @@ function renderHome(user) {
         <span class="muted">· ${esc(profile ? profile.label : '')}</span>
       </div>
       <div class="bar">
-        ${can('manageUsers', user) ? '<button type="button" class="secondary" id="users">ניהול משתמשים</button>' : ''}
+        ${can('manageUsers', user) ? '<button type="button" class="secondary" id="users">ניהול משתמשים</button><button type="button" class="secondary" id="backup">גיבוי</button>' : ''}
         ${logoutButton()}
       </div>
     </header>
@@ -91,6 +92,16 @@ function renderHome(user) {
   document.getElementById('users')?.addEventListener('click', () => {
     hideCompanies();
     renderUsers(view, user, () => showCompanies(view, user));
+  });
+  document.getElementById('backup')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      const n = await downloadBackup(user);
+      alert(`הגיבוי ירד: ${n.companies} תאגידים, ${n.users} משתמשים, ${n.auditLog} רשומות יומן.`);
+    } catch (err) {
+      alert(`הגיבוי נכשל: ${err.code || err.message}`);
+    }
+    e.target.disabled = false;
   });
 }
 
