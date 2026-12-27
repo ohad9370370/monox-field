@@ -1,7 +1,8 @@
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import { doc, getDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { esc, USER_PROFILES, authErrorText } from './core.js';
+import { esc, USER_PROFILES, authErrorText, can } from './core.js';
 import { auth, db } from './firebase.js';
+import { renderUsers } from './users.js';
 
 const root = document.getElementById('app');
 const TITLE = '<h1>מונוקס — ניהול שטח</h1>';
@@ -74,8 +75,12 @@ function renderHome(user) {
     ${TITLE}
     <p>שלום, ${esc(user.name || user.email)}.</p>
     <p class="muted">${esc(profile ? profile.label : '')}</p>
-    ${logoutButton()}`;
+    <div class="bar">
+      ${can('manageUsers', user) ? '<button type="button" id="users">ניהול משתמשים</button>' : ''}
+      ${logoutButton()}
+    </div>`;
   bindLogout();
+  document.getElementById('users')?.addEventListener('click', () => renderUsers(root, user, () => renderHome(user)));
 }
 
 function renderMessage(html) {

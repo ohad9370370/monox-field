@@ -21,6 +21,7 @@ service cloud.firestore {
     function validUser(d) {
       return d.keys().hasOnly(['name', 'email', 'profile', 'domains', 'perms'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && (!('email' in d) || d.email is string)
         && d.profile in ['field', 'coordinator', 'manager', 'exec']
         && d.domains is list
         && d.perms is map;
@@ -29,10 +30,22 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if isAdmin() && validUser(request.resource.data);
-      // מנהל לא יכול להוריד לעצמו את ניהול המשתמשים — אחרת אף אחד לא יחזיר אותו
+      // מנהל לא נועל את עצמו בחוץ (האפיון §6.5): לא מוריד לעצמו את ניהול
+      // המשתמשים, ולא מסיר מעצמו מחלקה
       allow update: if isAdmin() && validUser(request.resource.data)
-        && (uid != request.auth.uid || request.resource.data.perms.manageUsers == true);
+        && (uid != request.auth.uid
+            || (request.resource.data.perms.manageUsers == true
+                && request.resource.data.domains.hasAll(resource.data.domains)));
       allow delete: if isAdmin() && uid != request.auth.uid;
+    }
+
+    // יומן שינויים: נכתב רק בשם הכותב עצמו ובזמן השרת, ואי אפשר לערוך או למחוק
+    match /auditLog/{id} {
+      allow read: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.at == request.time;
+      allow update, delete: if false;
     }
 
     // כל השאר נעול עד שהשלבים הבאים יפתחו אותו במפורש

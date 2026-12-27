@@ -91,6 +91,44 @@ export function can(perm, user) {
   return !!permsForProfile(user.profile)[perm];
 }
 
+// ---------- ניהול משתמשים ----------
+
+// בדיקת טופס משתמש. מחזירה הודעת שגיאה, או '' אם תקין.
+// self = הרשומה הנוכחית של המנהל, כשהוא עורך את עצמו.
+export function validateUserForm(f, self) {
+  const name = (f.name || '').trim();
+  if (!name) return 'חסר שם';
+  if (name.length > 60) return 'השם ארוך מדי';
+  if (f.email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email)) return 'המייל לא תקין';
+  if (!USER_PROFILES[f.profile]) return 'פרופיל לא מוכר';
+  if (!f.domains || f.domains.length === 0) return 'צריך לבחור לפחות מחלקה אחת';
+  if (self) {
+    // האפיון §6.5: מי שמוריד לעצמו מחלקה או ניהול משתמשים ננעל בחוץ
+    if (!f.perms || f.perms.manageUsers !== true) return 'אי אפשר להוריד מעצמך את ניהול המשתמשים';
+    if ((self.domains || []).some((d) => !f.domains.includes(d))) return 'אי אפשר להסיר מחלקה מעצמך';
+  }
+  return '';
+}
+
+// מה השתנה ברשומת משתמש — ליומן השינויים. ההרשאות מושוות לפי can(),
+// כך ש"מפורש true" מול "ברירת מחדל true" אינו נרשם כשינוי.
+export function diffUser(before, after) {
+  const out = {};
+  for (const k of ['name', 'email', 'profile']) {
+    const a = before[k] ?? null, b = after[k] ?? null;
+    if (a !== b) out[k] = { from: a, to: b };
+  }
+  const da = [...(before.domains || [])].sort(), db = [...(after.domains || [])].sort();
+  if (da.join() !== db.join()) out.domains = { from: da, to: db };
+  const perms = {};
+  for (const { key } of PERMISSIONS) {
+    const a = can(key, before), b = can(key, after);
+    if (a !== b) perms[key] = { from: a, to: b };
+  }
+  if (Object.keys(perms).length) out.perms = perms;
+  return out;
+}
+
 // הודעת שגיאה בעברית לקוד שגיאה של Firebase Auth
 export function authErrorText(code) {
   switch (code) {
@@ -107,6 +145,10 @@ export function authErrorText(code) {
       return 'אין חיבור לאינטרנט';
     case 'auth/user-disabled':
       return 'המשתמש חסום. פנו למנהל';
+    case 'auth/email-already-in-use':
+      return 'המייל כבר רשום. אם יש לו מזהה (UID), הדביקו אותו בשדה "מזהה קיים"';
+    case 'auth/weak-password':
+      return 'הסיסמה חלשה מדי';
     default:
       return 'משהו השתבש. נסו שוב';
   }
