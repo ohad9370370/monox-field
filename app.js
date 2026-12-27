@@ -3,11 +3,13 @@ import { doc, getDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-
 import { esc, USER_PROFILES, authErrorText, can } from './core.js';
 import { auth, db } from './firebase.js';
 import { renderUsers } from './users.js';
+import { showCompanies, hideCompanies, stopCompanies } from './companies.js';
 
 const root = document.getElementById('app');
 const TITLE = '<h1>מונוקס — ניהול שטח</h1>';
 
 onAuthStateChanged(auth, async (fbUser) => {
+  stopCompanies();
   if (!fbUser) return renderLogin();
   root.innerHTML = `${TITLE}<p class="muted" role="status">טוען…</p>`;
   let snap;
@@ -72,15 +74,24 @@ function renderLogin() {
 function renderHome(user) {
   const profile = USER_PROFILES[user.profile];
   root.innerHTML = `
-    ${TITLE}
-    <p>שלום, ${esc(user.name || user.email)}.</p>
-    <p class="muted">${esc(profile ? profile.label : '')}</p>
-    <div class="bar">
-      ${can('manageUsers', user) ? '<button type="button" id="users">ניהול משתמשים</button>' : ''}
-      ${logoutButton()}
-    </div>`;
+    <header class="top">
+      <div>
+        <strong>${esc(user.name || user.email)}</strong>
+        <span class="muted">· ${esc(profile ? profile.label : '')}</span>
+      </div>
+      <div class="bar">
+        ${can('manageUsers', user) ? '<button type="button" class="secondary" id="users">ניהול משתמשים</button>' : ''}
+        ${logoutButton()}
+      </div>
+    </header>
+    <div id="view"></div>`;
   bindLogout();
-  document.getElementById('users')?.addEventListener('click', () => renderUsers(root, user, () => renderHome(user)));
+  const view = document.getElementById('view');
+  showCompanies(view, user);
+  document.getElementById('users')?.addEventListener('click', () => {
+    hideCompanies();
+    renderUsers(view, user, () => showCompanies(view, user));
+  });
 }
 
 function renderMessage(html) {

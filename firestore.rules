@@ -48,6 +48,79 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ---------- תאגידים ----------
+
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isMember() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasPerm(k) {
+      return me().perms.get(k, false) == true;
+    }
+
+    function sectorFits(d) {
+      return (d.domain == 'building' && d.sector in ['construction', 'ground'])
+        || (d.domain == 'agriculture' && d.sector == 'agriculture')
+        || (d.domain == 'care' && d.sector in ['nursing', 'hotel']);
+    }
+
+    function validCompany(d) {
+      return d.keys().hasOnly(['name', 'domain', 'sector', 'stage', 'agentUid', 'agentName',
+          'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
+          'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deletedAt', 'deletedBy', 'legacy'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && d.domain in ['building', 'agriculture', 'care'] && sectorFits(d)
+        && d.stage is int && d.stage >= 1 && d.stage <= 8
+        && d.agentUid is string && d.agentName is string
+        && d.get('notes', '') is string && d.get('notes', '').size() <= 5000
+        && d.get('contacts', []) is list && d.get('contacts', []).size() <= 50
+        && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // החלפת איש שטח: לקיחת לא-משויך, שחרור של שלך, או מנהל משתמשים
+    function okAgentChange() {
+      let was = resource.data.agentUid;
+      let now = request.resource.data.agentUid;
+      return hasPerm('manageUsers')
+        || (was == '' && now == request.auth.uid && hasPerm('claimCompanies'))
+        || (was == request.auth.uid && now == '');
+    }
+
+    match /companies/{id} {
+      // תיחום המחלקה: מי שלא במחלקה לא מקבל את הרשומה בכלל (האפיון §13.2 סעיף 2)
+      allow read: if isMember() && resource.data.domain in me().domains;
+
+      allow create: if isMember()
+        && validCompany(request.resource.data)
+        && request.resource.data.domain in me().domains
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.deletedAt == null
+        && (request.resource.data.agentUid in ['', request.auth.uid] || hasPerm('manageUsers'));
+
+      allow update: if isMember()
+        && resource.data.domain in me().domains
+        && validCompany(request.resource.data)
+        && request.resource.data.domain == resource.data.domain
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (!changedKeys().hasAny(['deletedAt', 'deletedBy']) || hasPerm('editAllCompanies'))
+        && (!changedKeys().hasAny(['agentUid']) || okAgentChange())
+        && (hasPerm('editAllCompanies') || resource.data.agentUid == request.auth.uid
+            || changedKeys().hasOnly(['agentUid', 'agentName', 'updatedAt', 'updatedBy']));
+
+      // מחיקה רכה בלבד: deletedAt. מחיקה פיזית אסורה לכולם (האפיון §13.2 סעיף 7)
+      allow delete: if false;
+    }
+
     // כל השאר נעול עד שהשלבים הבאים יפתחו אותו במפורש
     match /{document=**} {
       allow read, write: if false;

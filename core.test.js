@@ -80,3 +80,77 @@ test('authErrorText: סיסמה שגויה ומשתמש לא קיים נראים
   assert.equal(authErrorText('auth/invalid-credential'), authErrorText('auth/user-not-found'));
   assert.equal(authErrorText('auth/something-new'), 'משהו השתבש. נסו שוב');
 });
+
+// ---------- תאגידים ----------
+import { SECTORS, sectorsOf, fitSector, stageLabel, telHref, waHref, searchCompanies, canEditCompany, canClaimCompany, validateCompanyForm, diffFields } from './core.js';
+
+test('סיווג: לכל מחלקה יש סיווג, וסיווג זר נופל לברירת המחדל שלה', () => {
+  for (const d of ['building', 'agriculture', 'care']) assert.ok(sectorsOf(d).length > 0, d);
+  assert.equal(fitSector('ground', 'building'), 'ground');
+  assert.equal(fitSector('nursing', 'building'), 'construction');
+  assert.equal(fitSector(undefined, 'care'), 'nursing');
+  assert.equal(Object.keys(SECTORS).length, 5);
+});
+
+test('stageLabel: שלב 6 לפי מחלקה', () => {
+  assert.equal(stageLabel(6, 'building'), 'ממתין לנחיתה ראשונה');
+  assert.equal(stageLabel(6, 'agriculture'), 'ממתין להחתמה ראשונה');
+  assert.equal(stageLabel(6, 'care'), 'ממתין להפעלה');
+  assert.equal(stageLabel(7, 'care'), 'פעיל');
+  assert.equal(stageLabel(99, 'building'), '');
+});
+
+test('קישורי טלפון ווואטסאפ', () => {
+  assert.equal(telHref('050-123 4567'), 'tel:0501234567');
+  assert.equal(waHref('050-123 4567'), 'https://wa.me/972501234567');
+  assert.equal(waHref('+972 50 1234567'), 'https://wa.me/972501234567');
+  assert.equal(waHref(''), '');
+  assert.equal(telHref('"><script>'), ''); // שום דבר חוץ מספרות לא נכנס ל-href
+});
+
+const companies = [
+  { id: 'a', name: 'אלפא כוח אדם', phone: '03-5551234', address: 'הרצל 1 חולון', contacts: [{ name: 'משה', phone: '052-7654321' }] },
+  { id: 'b', name: 'בטא שירותים', companyNumber: '515123456', address: 'ויצמן 5 חיפה', contacts: [] },
+];
+
+test('searchCompanies: שם, עיר, איש קשר, וטלפון בלי מקפים', () => {
+  assert.deepEqual(searchCompanies(companies, '').map((c) => c.id), ['a', 'b']);
+  assert.deepEqual(searchCompanies(companies, 'חיפה').map((c) => c.id), ['b']);
+  assert.deepEqual(searchCompanies(companies, 'משה').map((c) => c.id), ['a']);
+  assert.deepEqual(searchCompanies(companies, '0527654321').map((c) => c.id), ['a']);
+  assert.deepEqual(searchCompanies(companies, 'אלפא חולון').map((c) => c.id), ['a']);
+  assert.deepEqual(searchCompanies(companies, 'אלפא חיפה').map((c) => c.id), []);
+});
+
+test('canEditCompany / canClaimCompany: בעלות, הרשאה ומחלקה', () => {
+  const field = { uid: 'u1', profile: 'field', domains: ['building'] };
+  const coord = { uid: 'u2', profile: 'coordinator', domains: ['building'] };
+  const mine = { domain: 'building', agentUid: 'u1' };
+  const other = { domain: 'building', agentUid: 'u9' };
+  const free = { domain: 'building', agentUid: '' };
+  const care = { domain: 'care', agentUid: 'u1' };
+  assert.equal(canEditCompany(mine, field), true);
+  assert.equal(canEditCompany(other, field), false);
+  assert.equal(canEditCompany(other, coord), true);    // editAllCompanies
+  assert.equal(canEditCompany(care, field), false);    // מחוץ למחלקה — גם אם שלו
+  assert.equal(canClaimCompany(free, field), true);
+  assert.equal(canClaimCompany(free, coord), false);   // לרכז אין claimCompanies
+  assert.equal(canClaimCompany(mine, field), false);   // כבר משויך
+});
+
+test('validateCompanyForm: שם, סיווג וכפילות', () => {
+  const ok = { name: 'גמא', domain: 'building', sector: 'construction', contacts: [] };
+  assert.equal(validateCompanyForm(ok, companies), '');
+  assert.notEqual(validateCompanyForm({ ...ok, name: ' ' }), '');
+  assert.match(validateCompanyForm({ ...ok, sector: 'nursing' }), /סיווג/);
+  assert.match(validateCompanyForm({ ...ok, name: '  אלפא   כוח אדם ' }, companies), /כבר יש/);
+  assert.equal(validateCompanyForm({ ...ok, id: 'a', name: 'אלפא כוח אדם' }, companies), ''); // עריכת עצמו
+  assert.match(validateCompanyForm({ ...ok, contacts: [{ name: '' }] }), /איש קשר/);
+});
+
+test('diffFields: רק שדות שהשתנו, כולל מערכים', () => {
+  const a = { name: 'א', contacts: [{ name: 'משה' }], phone: '1' };
+  const b = { name: 'א', contacts: [{ name: 'משה' }, { name: 'דנה' }], phone: '1' };
+  assert.deepEqual(Object.keys(diffFields(a, b, ['name', 'contacts', 'phone'])), ['contacts']);
+  assert.deepEqual(diffFields(a, a, ['name', 'contacts']), {});
+});

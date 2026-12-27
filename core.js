@@ -129,6 +129,96 @@ export function diffUser(before, after) {
   return out;
 }
 
+// ---------- תאגידים (האפיון §4.4, §5.1, §8.1) ----------
+
+export const SECTORS = {
+  construction: { domain: 'building',    label: 'תאגיד בנייה' },
+  ground:       { domain: 'building',    label: 'שירותי קרקע' },
+  agriculture:  { domain: 'agriculture', label: 'חקלאות' },
+  nursing:      { domain: 'care',        label: 'סיעוד' },
+  hotel:        { domain: 'care',        label: 'מלונאות' },
+};
+
+export function sectorsOf(domain) {
+  return Object.keys(SECTORS).filter((k) => SECTORS[k].domain === domain);
+}
+
+// סיווג שלא מתאים למחלקה נופל לברירת המחדל *של אותה מחלקה* (§4.4)
+export function fitSector(sector, domain) {
+  return SECTORS[sector]?.domain === domain ? sector : sectorsOf(domain)[0];
+}
+
+export const STAGES = {
+  1: 'ליד', 2: 'נוצר קשר', 3: 'פגישה ראשונה', 4: 'בתהליך',
+  5: 'סיכום עקרוני', 6: 'ממתין לנחיתה ראשונה', 7: 'פעיל', 8: 'רדום',
+};
+
+// שלב 6 הוא היחיד ששמו נגזר מהמחלקה
+export function stageLabel(stage, domain) {
+  if (Number(stage) !== 6) return STAGES[stage] || '';
+  if (domain === 'agriculture') return 'ממתין להחתמה ראשונה';
+  if (domain === 'care') return 'ממתין להפעלה';
+  return STAGES[6];
+}
+
+// טלפון לקישור tel: — ספרות ו-+ בלבד
+export function telHref(phone) {
+  const t = String(phone || '').replace(/[^0-9+]/g, '');
+  return t ? `tel:${t}` : '';
+}
+
+// טלפון לקישור וואטסאפ: 050-1234567 → 972501234567
+export function waHref(phone) {
+  let d = String(phone || '').replace(/[^0-9]/g, '');
+  if (d.startsWith('0')) d = '972' + d.slice(1);
+  return d.length >= 9 ? `https://wa.me/${d}` : '';
+}
+
+// חיפוש חופשי: שם, ח"פ, טלפון, כתובת, אנשי קשר. מילים מרובות = כולן חייבות להופיע.
+export function searchCompanies(list, q) {
+  const words = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return list;
+  const digits = (s) => String(s || '').replace(/[^0-9]/g, '');
+  return list.filter((c) => {
+    const hay = [c.name, c.companyNumber, c.address, c.phone, c.notes,
+      ...(c.contacts || []).flatMap((p) => [p.name, p.role, p.phone])].join(' ').toLowerCase();
+    const hayDigits = digits(hay);
+    return words.every((w) => hay.includes(w) || (digits(w).length >= 3 && hayDigits.includes(digits(w))));
+  });
+}
+
+// מי רשאי לערוך תאגיד. נוחות בלבד — אותו כלל נאכף ב-firestore.rules.
+export function canEditCompany(c, user) {
+  if (!c || !user) return false;
+  if (!(user.domains || []).includes(c.domain)) return false;
+  return can('editAllCompanies', user) || c.agentUid === user.uid;
+}
+
+export function canClaimCompany(c, user) {
+  return !!c && !!user && !c.agentUid && (user.domains || []).includes(c.domain) && can('claimCompanies', user);
+}
+
+export function validateCompanyForm(f, existing = []) {
+  const name = (f.name || '').trim();
+  if (!name) return 'חסר שם תאגיד';
+  if (name.length > 120) return 'השם ארוך מדי';
+  if (!SECTORS[f.sector] || SECTORS[f.sector].domain !== f.domain) return 'הסיווג לא מתאים למחלקה';
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (existing.some((c) => c.id !== f.id && !c.deletedAt && norm(c.name) === norm(name))) return 'כבר יש תאגיד בשם הזה';
+  for (const p of f.contacts || []) if (!(p.name || '').trim()) return 'לכל איש קשר צריך שם';
+  return '';
+}
+
+// מה השתנה ברשומה — ליומן השינויים. השוואה לפי JSON לשדות מורכבים.
+export function diffFields(before, after, keys) {
+  const out = {};
+  for (const k of keys) {
+    const a = before?.[k] ?? null, b = after?.[k] ?? null;
+    if (JSON.stringify(a) !== JSON.stringify(b)) out[k] = { from: a, to: b };
+  }
+  return out;
+}
+
 // הודעת שגיאה בעברית לקוד שגיאה של Firebase Auth
 export function authErrorText(code) {
   switch (code) {
