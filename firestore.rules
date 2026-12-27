@@ -104,7 +104,9 @@ service cloud.firestore {
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt == request.time
         && request.resource.data.deletedAt == null
-        && (request.resource.data.agentUid in ['', request.auth.uid] || hasPerm('manageUsers'));
+        && (request.resource.data.agentUid in ['', request.auth.uid] || hasPerm('manageUsers'))
+        // תאגיד חדש מתחיל בשלב 1; רק הייבוא (מנהל משתמשים) מביא שלב מהדמו
+        && (request.resource.data.stage == 1 || hasPerm('manageUsers'));
 
       allow update: if isMember()
         && resource.data.domain in me().domains
@@ -114,6 +116,9 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && (!changedKeys().hasAny(['deletedAt', 'deletedBy']) || hasPerm('editAllCompanies'))
         && (!changedKeys().hasAny(['agentUid']) || okAgentChange())
+        // ponytail: שלב נעול לכולם חוץ מעריכה מלאה, עד שלב 3 בתוכנית — שם
+        // שלבים 1–6 נפתחים לפי מעבר מותר, ו-7 נשאר אוטומטי בלבד
+        && (!changedKeys().hasAny(['stage']) || hasPerm('editAllCompanies'))
         && (hasPerm('editAllCompanies') || resource.data.agentUid == request.auth.uid
             || changedKeys().hasOnly(['agentUid', 'agentName', 'updatedAt', 'updatedBy']));
 
