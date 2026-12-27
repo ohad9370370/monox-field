@@ -3,9 +3,39 @@ rules_version = '2';
 // מקור האמת לחוקי Firestore. הקונסולה לא מסתנכרנת עם הקובץ:
 // כל שינוי כאן מודבק ידנית ל-Firestore → Rules → Publish.
 //
-// שלב 0: נעול לגמרי. אף אחד לא קורא ולא כותב עד שלב 1 (כניסה והרשאות).
+// זה גבול האבטחה היחיד. בדיקות can() בדפדפן הן נוחות בלבד.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // ניהול משתמשים דורש ערך מפורש. ברירת מחדל של פרופיל לא מספיקה כאן,
+    // כדי שהגבול לא יהיה תלוי בטבלה שחיה רק בקוד הלקוח.
+    function isAdmin() {
+      let path = /databases/$(database)/documents/users/$(request.auth.uid);
+      return signedIn() && exists(path) && get(path).data.perms.manageUsers == true;
+    }
+
+    function validUser(d) {
+      return d.keys().hasOnly(['name', 'email', 'profile', 'domains', 'perms'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.profile in ['field', 'coordinator', 'manager', 'exec']
+        && d.domains is list
+        && d.perms is map;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isAdmin() && validUser(request.resource.data);
+      // מנהל לא יכול להוריד לעצמו את ניהול המשתמשים — אחרת אף אחד לא יחזיר אותו
+      allow update: if isAdmin() && validUser(request.resource.data)
+        && (uid != request.auth.uid || request.resource.data.perms.manageUsers == true);
+      allow delete: if isAdmin() && uid != request.auth.uid;
+    }
+
+    // כל השאר נעול עד שהשלבים הבאים יפתחו אותו במפורש
     match /{document=**} {
       allow read, write: if false;
     }

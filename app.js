@@ -1,22 +1,92 @@
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import { doc, getDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { esc } from './core.js';
-import { db } from './firebase.js';
+import { esc, USER_PROFILES, authErrorText } from './core.js';
+import { auth, db } from './firebase.js';
 
-const userName = 'אורח'; // יוחלף במשתמש המחובר בשלב 1
+const root = document.getElementById('app');
+const TITLE = '<h1>מונוקס — ניהול שטח</h1>';
 
-document.getElementById('app').innerHTML = `
-  <h1>מונוקס — ניהול שטח</h1>
-  <p>שלום, ${esc(userName)}.</p>
-  <p class="muted" id="status" role="status">בודק חיבור ל-Firebase…</p>
-`;
+onAuthStateChanged(auth, async (fbUser) => {
+  if (!fbUser) return renderLogin();
+  root.innerHTML = `${TITLE}<p class="muted" role="status">טוען…</p>`;
+  let snap;
+  try {
+    snap = await getDoc(doc(db, 'users', fbUser.uid));
+  } catch (e) {
+    // כישלון קריאה חייב להיראות שונה מ"אין משתמש" (האפיון §11.2)
+    return renderMessage('אין חיבור לשרת. בדקו את האינטרנט ורעננו את הדף.');
+  }
+  if (!snap.exists()) {
+    return renderMessage(`אין לך עדיין הרשאה למערכת. העבירו למנהל את המזהה הזה: <code dir="ltr">${esc(fbUser.uid)}</code>`);
+  }
+  renderHome({ uid: fbUser.uid, email: fbUser.email, ...snap.data() });
+});
 
-// בדיקת חיבור של שלב 0: החוקים נעולים, ולכן "אין הרשאה" = הגענו לשרת הנכון.
-// יוחלף בכניסה אמיתית בשלב 1.
-const status = document.getElementById('status');
-getDoc(doc(db, '_ping', 'x'))
-  .then(() => { status.textContent = '⚠️ הקריאה הצליחה — החוקים לא נעולים! לבדוק Firestore → Rules'; })
-  .catch((e) => {
-    status.textContent = e.code === 'permission-denied'
-      ? '✅ מחובר ל-Firebase. החוקים נעולים, כמו שצריך.'
-      : `❌ אין חיבור: ${e.code || e.message}`;
+function renderLogin() {
+  root.innerHTML = `
+    ${TITLE}
+    <form id="login" class="card" novalidate>
+      <label>מייל
+        <input type="email" name="email" autocomplete="username" dir="ltr" required>
+      </label>
+      <label>סיסמה
+        <input type="password" name="password" autocomplete="current-password" dir="ltr" required>
+      </label>
+      <p id="msg" role="alert"></p>
+      <button type="submit">כניסה</button>
+      <button type="button" id="forgot" class="link">שכחתי סיסמה</button>
+    </form>`;
+  const form = document.getElementById('login');
+  const msg = document.getElementById('msg');
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msg.textContent = '';
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      await signInWithEmailAndPassword(auth, form.email.value.trim(), form.password.value);
+    } catch (err) {
+      msg.textContent = authErrorText(err.code);
+      button.disabled = false;
+    }
   });
+
+  document.getElementById('forgot').addEventListener('click', async () => {
+    const email = form.email.value.trim();
+    if (!email) { msg.textContent = 'הקלידו קודם את המייל, ואז לחצו שוב'; return; }
+    try {
+      await sendPasswordResetEmail(auth, email);
+    } catch (err) {
+      if (err.code === 'auth/network-request-failed' || err.code === 'auth/too-many-requests') {
+        msg.textContent = authErrorText(err.code);
+        return;
+      }
+    }
+    // אותה תשובה בין אם המייל רשום ובין אם לא — לא חושפים מי משתמש במערכת
+    msg.textContent = 'אם המייל רשום במערכת, נשלח אליו קישור לאיפוס סיסמה.';
+  });
+}
+
+function renderHome(user) {
+  const profile = USER_PROFILES[user.profile];
+  root.innerHTML = `
+    ${TITLE}
+    <p>שלום, ${esc(user.name || user.email)}.</p>
+    <p class="muted">${esc(profile ? profile.label : '')}</p>
+    ${logoutButton()}`;
+  bindLogout();
+}
+
+function renderMessage(html) {
+  root.innerHTML = `${TITLE}<p role="alert">${html}</p>${logoutButton()}`;
+  bindLogout();
+}
+
+function logoutButton() {
+  return '<button type="button" id="logout" class="secondary">יציאה</button>';
+}
+
+function bindLogout() {
+  document.getElementById('logout').addEventListener('click', () => signOut(auth));
+}

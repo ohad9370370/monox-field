@@ -2,6 +2,7 @@
 // הקונפיג אינו סוד: הוא נשלח לכל דפדפן. גבול האבטחה הוא firestore.rules.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import { getFirestore } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { getAuth } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyAIcVO3WkR-bFrGXBFD0y1wqSitXkm3lgk',
@@ -14,3 +15,5 @@ const firebaseConfig = {
 
 export const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
+export const auth = getAuth(app);
+auth.languageCode = 'he'; // מייל איפוס הסיסמה בעברית
