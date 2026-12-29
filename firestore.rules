@@ -388,6 +388,17 @@ service cloud.firestore {
         && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
     }
 
+    // ---------- מתי הגיבוי האחרון (שלב 9) ----------
+    // רק מנהל משתמשים קורא וכותב: מי, מתי — ותו לא. זה מה שתזכורת הגיבוי קוראת
+    match /meta/backup {
+      allow read: if isAdmin();
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['at', 'by', 'byName'])
+        && request.resource.data.at == request.time
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.byName is string && request.resource.data.byName.size() <= 60;
+    }
+
     // ---------- צוות: שם, פרופיל ומחלקות בלבד (בלי מייל והרשאות) ----------
     // כל מי שבפנים קורא — לסבב, ליומן ולבחירת מלווה. רק מנהל משתמשים כותב, יחד עם users
     match /team/{uid} {

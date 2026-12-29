@@ -1,7 +1,18 @@
 // גיבוי ידני: מוריד קובץ JSON עם כל מה שהמנהל רשאי לקרוא.
-// ponytail: גיבוי ידני עד שלב 9 — שם גיבוי אוטומטי של Firestore (דורש Blaze).
-import { collection, getDocs, getDoc, doc, query, where } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db } from './firebase.js';
+// ponytail: גיבוי ידני עם תזכורת אחרי 7 ימים (החלטת אוהד, 2026-12-29). גיבוי אוטומטי של
+// Firestore דורש Blaze — מעבר אליו: Firestore → Disaster Recovery → Backup schedule.
+import { collection, getDocs, getDoc, doc, query, where, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { db, commit } from './firebase.js';
+
+export const BACKUP_DUE_DAYS = 7;
+
+// מתי הגיבוי האחרון. null = עוד לא היה, או שאין הרשאה לקרוא
+export async function lastBackup() {
+  try {
+    const s = await getDoc(doc(db, 'meta', 'backup'));
+    return s.exists() ? s.data() : null;
+  } catch { return null; }
+}
 
 export async function downloadBackup(me) {
   const read = async (q) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -24,5 +35,15 @@ export async function downloadBackup(me) {
   a.download = `monox-backup-${data.exportedAt.slice(0, 10)}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  return Object.fromEntries(Object.entries(data).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.length]));
+  const counts = Object.fromEntries(Object.entries(data).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.length]));
+  // §13.2 סעיף 8: ייצוא מתועד — מי ייצא, מתי, כמה. וזה גם מה שהתזכורת קוראת.
+  // OX Agent: [html-authorization-security] הכתיבה ל-meta/backup מותרת רק למנהל משתמשים (firestore.rules)
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'meta', 'backup'), { at: serverTimestamp(), by: me.uid, byName: me.name || '' });
+  batch.set(doc(collection(db, 'auditLog')), {
+    at: serverTimestamp(), by: me.uid, byName: me.name || '', action: 'backup.export', target: '', targetName: 'גיבוי', changes: counts,
+  });
+  // הקובץ כבר ירד; כישלון התיעוד לא הופך את הגיבוי לכישלון, אבל צריך להיראות
+  try { await commit(batch); } catch (e) { return { ...counts, notRecorded: e.code || 'error' }; }
+  return counts;
 }

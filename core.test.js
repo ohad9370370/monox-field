@@ -695,6 +695,6 @@ test('כל פעולה שנכתבת ליומן יש לה תווית', async () =>
   const { readFileSync, readdirSync } = await import('node:fs');
   const dir = new URL('./', import.meta.url);
   const src = readdirSync(dir).filter((f) => f.endsWith('.js') && !f.includes('test')).map((f) => readFileSync(new URL(f, dir), 'utf8')).join('\n');
-  const used = new Set([...src.matchAll(/'((?:company|meeting|event|reward|settings|duty|user)\.[a-zA-Z]+)'/g)].map((m) => m[1]));
+  const used = new Set([...src.matchAll(/'((?:company|meeting|event|reward|settings|duty|user|backup)\.(?!js')[a-zA-Z]+)'/g)].map((m) => m[1]));
   for (const a of used) assert.ok(AUDIT_ACTIONS[a], `חסרה תווית: ${a}`);
 });

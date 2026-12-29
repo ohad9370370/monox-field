@@ -4,11 +4,25 @@ import { esc, USER_PROFILES, authErrorText, can, hasSigning } from './core.js';
 import { auth, db, wipeAndSignOut } from './firebase.js';
 import { renderUsers } from './users.js';
 import { showCompanies, hideCompanies, stopCompanies } from './companies.js';
-import { downloadBackup } from './backup.js';
+import { downloadBackup, lastBackup, BACKUP_DUE_DAYS } from './backup.js';
 import { renderAudit } from './audit.js';
 import { startI18n, langPickerHtml, bindLangPicker } from './i18n.js';
 
+window.__monoxBooted = true;
 startI18n();
+
+// §16: שגיאה שלא נתפסה — הודעה עם רענון, בלי למחוק את מה שעל המסך (אולי טופס באמצע)
+addEventListener('error', () => {
+  if (document.getElementById('crash')) return;
+  const p = document.createElement('p');
+  p.id = 'crash'; p.className = 'offline'; p.setAttribute('role', 'alert');
+  p.textContent = 'משהו השתבש במסך. מה שכבר נשמר לא אבד. ';
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = 'רענון';
+  b.addEventListener('click', () => location.reload());
+  p.append(b);
+  document.body.prepend(p);
+});
 
 const root = document.getElementById('app');
 const TITLE = '<h1>מונוקס — ניהול שטח</h1>';
@@ -111,9 +125,11 @@ function renderHome(user) {
       </div>
     </header>
     <p id="offline" class="offline" role="status" hidden>אין קליטה. אפשר להמשיך לעבוד — מה שתשמרו יישלח כשהקליטה תחזור.</p>
+    <p id="backupDue" class="offline" role="status" hidden></p>
     <div id="view"></div>`;
   bindLogout();
   syncOnline();
+  if (can('manageUsers', user)) showBackupDue();
   const view = document.getElementById('view');
   showCompanies(view, user, can('viewSchedule', user) ? 'today' : 'list');
   document.getElementById('today')?.addEventListener('click', () => showCompanies(view, user, 'today'));
@@ -134,12 +150,31 @@ function renderHome(user) {
     e.target.disabled = true;
     try {
       const n = await downloadBackup(user);
-      alert(`הגיבוי ירד: ${n.companies} תאגידים, ${n.meetings} פגישות, ${n.events} נחיתות, ${n.users} משתמשים, ${n.auditLog} רשומות יומן.`);
+      alert(`הגיבוי ירד: ${n.companies} תאגידים, ${n.meetings} פגישות, ${n.events} נחיתות, ${n.users} משתמשים, ${n.auditLog} רשומות יומן.`
+        + (n.notRecorded ? `\nהקובץ ירד, אבל רישום הגיבוי נכשל (${n.notRecorded}). התזכורת לא תתאפס.` : ''));
+      showBackupDue();
     } catch (err) {
       alert(`הגיבוי נכשל: ${err.code || err.message}`);
     }
     e.target.disabled = false;
   });
+}
+
+// תזכורת גיבוי למנהל משתמשים: עוד לא היה גיבוי, או שעברו 7 ימים
+async function showBackupDue() {
+  const el = document.getElementById('backupDue');
+  if (!el) return;
+  const b = await lastBackup();
+  const at = b?.at?.toDate ? b.at.toDate() : null;
+  const days = at ? Math.floor((Date.now() - at.getTime()) / 86400000) : null;
+  if (days !== null && days < BACKUP_DUE_DAYS) { el.hidden = true; return; }
+  // OX Agent: [html-xss-prevention] התאריך והשם מהמסד נכנסים דרך textContent, לא innerHTML
+  el.textContent = days === null ? 'עוד לא נעשה גיבוי. ' : `הגיבוי האחרון לפני ${days} ימים (${b.byName || ''}). `;
+  const go = document.createElement('button');
+  go.type = 'button'; go.textContent = 'לגבות עכשיו';
+  go.addEventListener('click', () => document.getElementById('backup')?.click());
+  el.append(go);
+  el.hidden = false;
 }
 
 function renderMessage(html) {

@@ -676,7 +676,7 @@ export const AUDIT_ACTIONS = {
   'event.create': 'פתיחת אירוע', 'event.update': 'עריכת אירוע', 'event.cancel': 'ביטול אירוע', 'event.close': 'דיווח סיום',
   'reward.apply': 'תנאי תגמול', 'reward.request': 'בקשת תגמול', 'reward.approve': 'אישור תגמול',
   'reward.reject': 'דחיית תגמול', 'reward.withdraw': 'ביטול בקשת תגמול', 'settings.update': 'יעדים ותקרות',
-  'duty.set': 'שיבוץ בסבב', 'user.create': 'משתמש חדש', 'user.update': 'עריכת משתמש', 'user.remove': 'הסרת גישה',
+  'duty.set': 'שיבוץ בסבב', 'backup.export': 'גיבוי', 'user.create': 'משתמש חדש', 'user.update': 'עריכת משתמש', 'user.remove': 'הסרת גישה',
   'signers.create': 'מחתים חדש', 'signers.update': 'עריכת מחתים', 'translators.create': 'מתורגמן חדש', 'translators.update': 'עריכת מתורגמן',
 };
 
