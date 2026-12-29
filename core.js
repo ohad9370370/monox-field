@@ -161,6 +161,66 @@ export function stageLabel(stage, domain) {
   return STAGES[6];
 }
 
+// ---------- מסע התאגיד: שלב + מצב (האפיון §5) ----------
+
+// שלבים שבהם חובה פעולה הבאה עם תאריך
+export const ACTIVE_STAGES = [2, 3, 4, 5, 6];
+
+// מצב שנשמר במסד. "תקוע" ו"באיחור" אינם נשמרים — הם מחושבים
+export const HEALTH = { ok: 'תקין', attention: 'דורש טיפול', frozen: 'מוקפא' };
+export const FLAGS = { ...HEALTH, stuck: 'תקוע', overdue: 'באיחור' };
+
+export const OUTCOMES = { positive: 'חיובית', neutral: 'ניטרלית', concern: 'דורש טיפול' };
+
+// היום כ-YYYY-MM-DD לפי השעון המקומי (toISOString היה נותן את אתמול אחרי חצות UTC)
+export function todayIso(d = new Date()) {
+  return d.toLocaleDateString('sv-SE');
+}
+
+// תקוע = שלב פעיל בלי פעולה הבאה עם תאריך. מוקפא גובר על הכול.
+// ערך מצב לא מוכר מהמסד נקרא כ"תקין" — בדמו ערך כזה הפיל את כל הרינדור.
+export function companyFlag(c, today) {
+  if (c.health === 'frozen') return 'frozen';
+  if (ACTIVE_STAGES.includes(c.stage)) {
+    const na = c.nextAction;
+    if (!na?.what || !na?.date) return 'stuck';
+    if (na.date < today) return 'overdue';
+  }
+  return HEALTH[c.health] ? c.health : 'ok';
+}
+
+// שלבים שאפשר לבחור ביד. 7 ("פעיל") לעולם לא — הוא נגזר מנחיתה ראשונה
+// (שלב 5 בתוכנית). מתאגיד פעיל יוצאים רק לרדום.
+export function manualStages(current) {
+  return current === 7 ? [7, 8] : [1, 2, 3, 4, 5, 6, 8];
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function nextActionError(stage, na, today) {
+  const what = (na?.what || '').trim();
+  if (ACTIVE_STAGES.includes(stage) && (!what || !na?.date)) {
+    return 'מלאו פעולה הבאה ותאריך. תאגיד בשלב פעיל בלי פעולה הבאה נחשב תקוע';
+  }
+  if (what.length > 200) return 'הפעולה הבאה ארוכה מדי';
+  if (na?.date && !DATE_RE.test(na.date)) return 'תאריך הפעולה הבאה לא תקין';
+  if (na?.date && na.date < today) return 'תאריך הפעולה הבאה כבר עבר';
+  return '';
+}
+
+// בדיקת טופס פגישה. מחזירה הודעת שגיאה, או '' אם תקין.
+export function validateMeeting(m, stageBefore, today) {
+  if (!DATE_RE.test(m.date || '')) return 'חסר תאריך פגישה';
+  if (m.date > today) return 'אי אפשר לתעד פגישה עתידית';
+  const notes = (m.notes || '').trim();
+  if (!notes) return 'כתבו סיכום קצר של הפגישה';
+  if (notes.length > 5000) return 'הסיכום ארוך מדי';
+  if (!OUTCOMES[m.outcome]) return 'בחרו איך הפגישה הסתיימה';
+  if (!manualStages(stageBefore).includes(m.stageAfter)) return 'שלב לא מותר';
+  if (m.helpNeeded && !(m.helpWhat || '').trim()) return 'כתבו במה צריך עזרה';
+  return nextActionError(m.stageAfter, m.nextAction, today);
+}
+
 // טלפון לקישור tel: — ספרות ו-+ בלבד
 export function telHref(phone) {
   const t = String(phone || '').replace(/[^0-9+]/g, '');
@@ -198,7 +258,7 @@ export function canClaimCompany(c, user) {
   return !!c && !!user && !c.agentUid && (user.domains || []).includes(c.domain) && can('claimCompanies', user);
 }
 
-export function validateCompanyForm(f, existing = []) {
+export function validateCompanyForm(f, existing = [], today = todayIso()) {
   const name = (f.name || '').trim();
   if (!name) return 'חסר שם תאגיד';
   if (name.length > 120) return 'השם ארוך מדי';
@@ -206,6 +266,17 @@ export function validateCompanyForm(f, existing = []) {
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (existing.some((c) => c.id !== f.id && !c.deletedAt && norm(c.name) === norm(name))) return 'כבר יש תאגיד בשם הזה';
   for (const p of f.contacts || []) if (!(p.name || '').trim()) return 'לכל איש קשר צריך שם';
+  // שלב ופעולה הבאה נבדקים רק בעריכה (תאגיד חדש תמיד ליד), ורק כשמשהו בהם
+  // השתנה — אחרת אי אפשר היה לתקן טלפון בתאגיד שכבר תקוע
+  const before = existing.find((c) => c.id === f.id);
+  if (before && f.stage !== undefined) {
+    if (f.stage !== before.stage && !manualStages(before.stage).includes(f.stage)) return 'שלב לא מותר';
+    if (f.health && !HEALTH[f.health]) return 'מצב לא מוכר';
+    const touched = f.stage !== before.stage
+      || (f.nextAction?.what || '') !== (before.nextAction?.what || '')
+      || (f.nextAction?.date || '') !== (before.nextAction?.date || '');
+    if (touched) return nextActionError(f.stage, f.nextAction, today);
+  }
   return '';
 }
 

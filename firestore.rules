@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // מקור האמת לחוקי Firestore. הקונסולה לא מסתנכרנת עם הקובץ:
-// כל שינוי כאן מודבק ידנית ל-Firestore → Rules → Publish.
+// כל שינוי כאן מפורסם בקונסולה: Firestore → Rules → Publish.
 //
 // זה גבול האבטחה היחיד. בדיקות can() בדפדפן הן נוחות בלבד.
 service cloud.firestore {
@@ -71,7 +71,11 @@ service cloud.firestore {
     function validCompany(d) {
       return d.keys().hasOnly(['name', 'domain', 'sector', 'stage', 'agentUid', 'agentName',
           'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
-          'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deletedAt', 'deletedBy', 'legacy'])
+          'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deletedAt', 'deletedBy', 'legacy',
+          'health', 'nextAction', 'lastContact'])
+        && d.get('health', 'ok') in ['ok', 'attention', 'frozen']
+        && (d.get('nextAction', null) == null || validNextAction(d.nextAction))
+        && d.get('lastContact', '') is string && d.get('lastContact', '').size() <= 10
         && d.name is string && d.name.size() > 0 && d.name.size() <= 120
         && d.domain in ['building', 'agriculture', 'care'] && sectorFits(d)
         && d.stage is int && d.stage >= 1 && d.stage <= 8
@@ -79,6 +83,18 @@ service cloud.firestore {
         && d.get('notes', '') is string && d.get('notes', '').size() <= 5000
         && d.get('contacts', []) is list && d.get('contacts', []).size() <= 50
         && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+    }
+
+    function validNextAction(n) {
+      return n is map && n.keys().hasOnly(['what', 'date'])
+        && n.what is string && n.what.size() <= 200
+        && n.date is string && n.date.size() <= 10;
+    }
+
+    // שלב 7 ("פעיל") לעולם לא נבחר ביד — הוא נגזר מנחיתה ראשונה (שלב 5 בתוכנית).
+    // מתאגיד פעיל יוצאים רק לרדום.
+    function okStage(before, after) {
+      return after == before || (after != 7 && (before != 7 || after == 8));
     }
 
     function changedKeys() {
@@ -116,14 +132,48 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && (!changedKeys().hasAny(['deletedAt', 'deletedBy']) || hasPerm('editAllCompanies'))
         && (!changedKeys().hasAny(['agentUid']) || okAgentChange())
-        // ponytail: שלב נעול לכולם חוץ מעריכה מלאה, עד שלב 3 בתוכנית — שם
-        // שלבים 1–6 נפתחים לפי מעבר מותר, ו-7 נשאר אוטומטי בלבד
-        && (!changedKeys().hasAny(['stage']) || hasPerm('editAllCompanies'))
+        && okStage(resource.data.stage, request.resource.data.stage)
         && (hasPerm('editAllCompanies') || resource.data.agentUid == request.auth.uid
             || changedKeys().hasOnly(['agentUid', 'agentName', 'updatedAt', 'updatedBy']));
 
       // מחיקה רכה בלבד: deletedAt. מחיקה פיזית אסורה לכולם (האפיון §13.2 סעיף 7)
       allow delete: if false;
+    }
+
+    // ---------- פגישות ----------
+    // נכתבות יחד עם עדכון התאגיד באותו batch: השלב שאחרי הפגישה חייב להיות
+    // השלב של התאגיד אחרי הכתיבה (getAfter), ולכן אי אפשר לתעד קידום שלב
+    // בלי לקדם בפועל, או להפך.
+    match /meetings/{id} {
+      allow read: if isMember() && resource.data.domain in me().domains;
+
+      allow create: if isMember() && validMeeting(request.resource.data);
+
+      // ponytail: פגישה לא נערכת ולא נמחקת. אם יתברר שצריך תיקונים —
+      // עריכה בידי מי שתיעד, ב-24 השעות הראשונות, עם רשומת יומן
+      allow update, delete: if false;
+    }
+
+    // OX Agent: [javascript-authorization-security] פגישה רק בתאגיד שבמחלקה שלי, בעלים או עריכה מלאה, בשמי בלבד
+    function validMeeting(d) {
+      let c = get(/databases/$(database)/documents/companies/$(d.companyId)).data;
+      let after = getAfter(/databases/$(database)/documents/companies/$(d.companyId)).data;
+      return d.keys().hasOnly(['companyId', 'companyName', 'domain', 'date', 'notes', 'outcome',
+          'loggedBy', 'loggedByName', 'leadAgentUid', 'leadAgentName', 'participants',
+          'stageBefore', 'stageAfter', 'nextAction', 'helpNeeded', 'helpWhat', 'createdAt'])
+        && d.domain in me().domains && c.domain == d.domain && c.deletedAt == null
+        && (c.agentUid == request.auth.uid || hasPerm('editAllCompanies'))
+        && d.leadAgentUid == c.agentUid
+        && d.loggedBy == request.auth.uid && d.createdAt == request.time
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.notes is string && d.notes.size() > 0 && d.notes.size() <= 5000
+        && d.outcome in ['positive', 'neutral', 'concern']
+        && d.stageBefore == c.stage && d.stageAfter == after.stage
+        && okStage(d.stageBefore, d.stageAfter)
+        && d.get('participants', []) is list && d.get('participants', []).size() <= 20
+        && (d.get('nextAction', null) == null || validNextAction(d.nextAction))
+        && d.get('helpNeeded', false) is bool
+        && d.get('helpWhat', '') is string && d.get('helpWhat', '').size() <= 500;
     }
 
     // כל השאר נעול עד שהשלבים הבאים יפתחו אותו במפורש

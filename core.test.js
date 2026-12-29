@@ -209,3 +209,51 @@ test('companyFromDemo: שלב קיים נשמר; איש שטח לא מוכר →
   assert.equal(companyFromDemo({ name: 'ג', stage: 99 }).stage, 1);
   assert.equal(companyFromDemo({ name: 'ד', type: 'existing' }).stage, 7);
 });
+
+// ---------- מסע התאגיד ----------
+import { companyFlag, manualStages, validateMeeting, todayIso } from './core.js';
+
+test('companyFlag: תקוע, באיחור, מוקפא, וערך לא מוכר', () => {
+  const T = '2026-12-27';
+  assert.equal(companyFlag({ stage: 1 }, T), 'ok');                                   // ליד לא חייב פעולה הבאה
+  assert.equal(companyFlag({ stage: 3 }, T), 'stuck');
+  assert.equal(companyFlag({ stage: 3, nextAction: { what: 'להתקשר', date: '' } }, T), 'stuck');
+  assert.equal(companyFlag({ stage: 3, nextAction: { what: 'להתקשר', date: '2026-12-26' } }, T), 'overdue');
+  assert.equal(companyFlag({ stage: 3, nextAction: { what: 'להתקשר', date: T } }, T), 'ok');
+  assert.equal(companyFlag({ stage: 3, health: 'frozen' }, T), 'frozen');             // מוקפא גובר על תקוע
+  assert.equal(companyFlag({ stage: 7, health: 'attention' }, T), 'attention');
+  assert.equal(companyFlag({ stage: 7, health: 'garbage' }, T), 'ok');
+});
+
+test('manualStages: 7 לעולם לא נבחר; מפעיל יוצאים רק לרדום', () => {
+  assert.ok(!manualStages(3).includes(7));
+  assert.deepEqual(manualStages(7), [7, 8]);
+});
+
+test('validateMeeting', () => {
+  const T = '2026-12-27';
+  const ok = { date: T, notes: 'נפגשנו', outcome: 'positive', stageAfter: 3, nextAction: { what: 'הצעת מחיר', date: '2026-12-30' } };
+  assert.equal(validateMeeting(ok, 2, T), '');
+  assert.match(validateMeeting({ ...ok, notes: '  ' }, 2, T), /סיכום/);
+  assert.match(validateMeeting({ ...ok, date: '2026-12-28' }, 2, T), /עתידית/);
+  assert.match(validateMeeting({ ...ok, stageAfter: 7 }, 2, T), /שלב/);
+  assert.match(validateMeeting({ ...ok, nextAction: { what: '', date: '' } }, 2, T), /פעולה הבאה/);
+  assert.match(validateMeeting({ ...ok, nextAction: { what: 'x', date: '2026-12-01' } }, 2, T), /עבר/);
+  assert.equal(validateMeeting({ ...ok, stageAfter: 8, nextAction: { what: '', date: '' } }, 2, T), ''); // רדום לא חייב
+  assert.match(validateMeeting({ ...ok, helpNeeded: true, helpWhat: '' }, 2, T), /עזרה/);
+  assert.equal(validateMeeting({ ...ok, stageAfter: 7, nextAction: {} }, 7, T), '');   // נשאר פעיל
+});
+
+test('validateCompanyForm: שלב ופעולה הבאה נבדקים רק כשהשתנו', () => {
+  const T = '2026-12-27';
+  const before = { id: 'a', name: 'א', domain: 'building', sector: 'construction', stage: 4 }; // תקוע כבר עכשיו
+  const f = { ...before, phone: '050', stage: 4, health: 'ok', nextAction: { what: '', date: '' } };
+  assert.equal(validateCompanyForm(f, [before], T), '');                              // תיקון טלפון בתאגיד תקוע עובר
+  assert.match(validateCompanyForm({ ...f, stage: 5 }, [before], T), /פעולה הבאה/);
+  assert.match(validateCompanyForm({ ...f, stage: 7 }, [before], T), /שלב/);
+  assert.equal(validateCompanyForm({ ...f, stage: 5, nextAction: { what: 'חוזה', date: T } }, [before], T), '');
+});
+
+test('todayIso: תאריך מקומי בפורמט YYYY-MM-DD', () => {
+  assert.equal(todayIso(new Date(2026, 0, 5, 23, 30)), '2026-01-05');
+});

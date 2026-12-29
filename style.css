@@ -135,3 +135,8 @@ fieldset.contact { display: flex; flex-direction: column; gap: 0.5rem; }
 #msg { color: var(--error); margin: 0; }
 #msg.ok { color: #146c2e; }
 code { font-size: 0.9em; word-break: break-all; }
+
+/* מצב התאגיד: הצבע מחזק, המילה עצמה נושאת את המשמעות */
+.flag-stuck, .flag-overdue { color: var(--error); }
+.flag-attention { color: #8a5300; }
+.flag-frozen { color: var(--muted); }

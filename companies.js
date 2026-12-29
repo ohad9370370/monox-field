@@ -5,10 +5,14 @@ import { collection, query, where, onSnapshot, doc, writeBatch, serverTimestamp 
 import {
   esc, can, DOMAINS, SECTORS, sectorsOf, fitSector, stageLabel, telHref, waHref,
   searchCompanies, canEditCompany, canClaimCompany, validateCompanyForm, diffFields,
+  companyFlag, FLAGS, HEALTH, manualStages, todayIso, ACTIVE_STAGES,
 } from './core.js';
 import { db } from './firebase.js';
+import { loadMeetings, meetingsHtml, drawMeetingForm } from './meetings.js';
 
-const EDITABLE = ['name', 'sector', 'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes'];
+const EDITABLE = ['name', 'sector', 'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
+  'stage', 'health', 'nextAction'];
+let meetings = { id: null, list: null }; // הפגישות של הכרטיס הפתוח
 
 let ctx = null;      // { root, me }
 let all = [];        // תאגידים שלא נמחקו, בתחום המחלקות של המשתמש
@@ -41,7 +45,7 @@ function subscribe() {
       .sort((a, b) => a.name.localeCompare(b.name, 'he'));
     loaded = true; loadError = '';
     // טופס פתוח לא מצויר מחדש — אחרת מה שהמשתמש מקליד נמחק
-    if (ctx && view.name !== 'form') draw();
+    if (ctx && view.name !== 'form' && view.name !== 'meeting') draw();
   }, (err) => {
     loadError = err.code || err.message;
     if (ctx) draw();
@@ -86,15 +90,22 @@ function drawResults() {
   if (loadError) { count.textContent = `טעינת התאגידים נכשלה (${loadError}). בדקו חיבור ורעננו.`; ul.innerHTML = ''; return; }
   if (!loaded) { count.textContent = 'טוען…'; return; }
   const found = searchCompanies(all, view.q);
+  const today = todayIso();
   count.textContent = view.q ? `${found.length} מתוך ${all.length} תאגידים` : `${all.length} תאגידים`;
   ul.innerHTML = found.slice(0, 200).map((c) => `
     <li>
       <button type="button" class="card rowbtn" data-act="open" data-id="${esc(c.id)}">
         <strong>${esc(c.name)}</strong>
-        <span class="muted">${esc(SECTORS[c.sector]?.label || '')} · ${esc(stageLabel(c.stage, c.domain))}</span>
+        <span class="muted">${esc(SECTORS[c.sector]?.label || '')} · ${esc(stageLabel(c.stage, c.domain))}${flagText(c, today)}</span>
         <span class="muted">${esc(c.agentName || 'לא משויך')}${c.address ? ' · ' + esc(c.address) : ''}</span>
       </button>
     </li>`).join('') + (found.length > 200 ? '<li class="muted">מוצגים 200 הראשונים. צמצמו את החיפוש.</li>' : '');
+}
+
+// "תקין" לא מוצג — רק מה שדורש תשומת לב
+function flagText(c, today) {
+  const f = companyFlag(c, today);
+  return f === 'ok' ? '' : ` · <strong class="flag-${esc(f)}">${esc(FLAGS[f])}</strong>`;
 }
 
 // ---------- כרטיס ----------
@@ -116,11 +127,28 @@ function drawCard(c) {
   const editable = canEditCompany(c, me);
   const row = (label, html) => (html ? `<div class="kv"><span class="muted">${label}</span><span>${html}</span></div>` : '');
   const emails = c.emails || {};
+  const today = todayIso();
+  const na = c.nextAction;
+  if (meetings.id !== c.id) {
+    meetings = { id: c.id, list: null };
+    loadMeetings(c).then((list) => {
+      if (meetings.id !== c.id) return;
+      meetings.list = list;
+      const box = document.getElementById('meetings');
+      if (box) box.innerHTML = meetingsHtml(list, c.domain);
+    }, () => {
+      const box = document.getElementById('meetings');
+      if (box) box.innerHTML = '<p role="alert">טעינת הפגישות נכשלה.</p>';
+    });
+  }
   root.innerHTML = `
     <div class="bar"><button type="button" class="secondary" data-act="list">חזרה לרשימה</button></div>
     <article class="card">
       <h1>${esc(c.name)}</h1>
-      <p class="muted">${esc(DOMAINS[c.domain]?.label || '')} · ${esc(SECTORS[c.sector]?.label || '')} · ${esc(stageLabel(c.stage, c.domain))}</p>
+      <p class="muted">${esc(DOMAINS[c.domain]?.label || '')} · ${esc(SECTORS[c.sector]?.label || '')}</p>
+      ${row('שלב', esc(stageLabel(c.stage, c.domain)) + flagText(c, today))}
+      ${row('פעולה הבאה', na?.what ? `${esc(na.what)}${na.date ? ` · <span dir="ltr">${esc(na.date)}</span>` : ''}` : (ACTIVE_STAGES.includes(c.stage) ? '<strong>אין — צריך לקבוע</strong>' : ''))}
+      ${row('קשר אחרון', c.lastContact ? `<span dir="ltr">${esc(c.lastContact)}</span>` : '')}
       ${row('איש שטח', esc(c.agentName || 'לא משויך'))}
       ${row('טלפון', phoneLinks(c.phone))}
       ${row('כתובת', c.address ? `${esc(c.address)} · <a href="https://waze.com/ul?q=${esc(encodeURIComponent(c.address))}&navigate=yes" target="_blank" rel="noopener">ניווט</a>` : '')}
@@ -131,9 +159,11 @@ function drawCard(c) {
         <li><strong>${esc(p.name)}</strong>${p.role ? ` <span class="muted">· ${esc(p.role)}</span>` : ''}<br>
           ${phoneLinks(p.phone)}${p.phone && p.email ? ' · ' : ''}${mailLink(p.email)}</li>`).join('')}</ul>` : ''}
       ${c.notes ? `<h2>הערות</h2><p class="notes">${esc(c.notes)}</p>` : ''}
+      <h2>פגישות</h2>
+      <div id="meetings">${meetingsHtml(meetings.list, c.domain)}</div>
       <p id="msg" role="alert"></p>
       <div class="bar">
-        ${editable ? '<button type="button" data-act="edit">עריכה</button>' : ''}
+        ${editable ? '<button type="button" data-act="meeting">תיעוד פגישה</button><button type="button" class="secondary" data-act="edit">עריכה</button>' : ''}
         ${canClaimCompany(c, me) ? '<button type="button" data-act="claim">לקחת בעלות</button>' : ''}
         ${c.agentUid === me.uid ? '<button type="button" class="secondary" data-act="release">שחרור בעלות</button>' : ''}
         ${editable && can('editAllCompanies', me) ? '<button type="button" class="danger" data-act="delete">מחיקה</button>' : ''}
@@ -182,6 +212,14 @@ function drawForm(c) {
       <label>מייל חשבונות <input name="accounts" type="email" dir="ltr" maxlength="120" value="${esc(emails.accounts || '')}"></label>
       <label>מייל חשבוניות <input name="billing" type="email" dir="ltr" maxlength="120" value="${esc(emails.billing || '')}"></label>
       <label>הערות <textarea name="notes" rows="4" maxlength="5000">${esc(c.notes || '')}</textarea></label>
+      ${isNew ? '' : `
+        <label>שלב <select name="stage">${manualStages(c.stage).map((s) => `<option value="${esc(s)}" ${s === c.stage ? 'selected' : ''}>${esc(s)}. ${esc(stageLabel(s, c.domain))}</option>`).join('')}</select></label>
+        <label>מצב <select name="health">${Object.entries(HEALTH).map(([k, l]) => `<option value="${esc(k)}" ${k === (c.health || 'ok') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <fieldset>
+          <legend>פעולה הבאה</legend>
+          <label>מה <input name="naWhat" maxlength="200" value="${esc(c.nextAction?.what || '')}"></label>
+          <label>עד מתי <input name="naDate" type="date" value="${esc(c.nextAction?.date || '')}"></label>
+        </fieldset>`}
       <h2>אנשי קשר</h2>
       <div id="contacts">${(c.contacts || []).map(contactRow).join('')}</div>
       <button type="button" class="secondary" data-act="addcontact">הוספת איש קשר</button>
@@ -218,6 +256,11 @@ function readForm(form, c) {
     emails: { accounts: val('accounts'), billing: val('billing') },
     notes: form.notes.value.trim(),
     contacts,
+    ...(c ? {
+      stage: Number(form.stage.value),
+      health: form.health.value,
+      nextAction: val('naWhat') || form.naDate.value ? { what: val('naWhat'), date: form.naDate.value } : null,
+    } : {}),
   };
 }
 
@@ -233,7 +276,7 @@ async function save(form, c) {
   const { me } = ctx;
   const msg = document.getElementById('msg');
   const f = readForm(form, c);
-  const err = validateCompanyForm(f, all);
+  const err = validateCompanyForm(f, all, todayIso());
   if (err) { msg.textContent = err; return; }
 
   const button = form.querySelector('button[type=submit]');
@@ -256,7 +299,8 @@ async function save(form, c) {
       audit(batch, 'company.create', { id, name: f.name }, { created: { ...fields, agentName: record.agentName } });
     } else {
       id = c.id;
-      const changes = diffFields(c, f, EDITABLE);
+      // ברירות המחדל של שדות שנוספו בשלב 3 — אחרת כל עריכה ראשונה נרשמת כשינוי שלהם
+      const changes = diffFields({ ...c, health: c.health || 'ok', nextAction: c.nextAction || null }, f, EDITABLE);
       if (!Object.keys(changes).length) { view = { name: 'card', q: view.q, id }; draw(); return; }
       const update = Object.fromEntries(EDITABLE.map((k) => [k, f[k]]));
       batch.update(doc(db, 'companies', id), { ...update, ...stamp });
@@ -298,6 +342,16 @@ function onClick(e) {
   if (act === 'list') { view = { name: 'list', q: view.q, id: null }; draw(); }
   if (act === 'new') drawForm(null);
   if (act === 'edit') { const c = current(); if (c) drawForm(c); }
+  if (act === 'meeting') {
+    const c = current();
+    if (!c) return;
+    view = { name: 'meeting', q: view.q, id: c.id };
+    drawMeetingForm(ctx.root, c, me, (saved) => {
+      if (saved) meetings = { id: null, list: null }; // טעינה מחדש של הרשימה
+      view = { name: 'card', q: view.q, id: c.id };
+      draw();
+    });
+  }
   if (act === 'cancel') { view = { name: view.id ? 'card' : 'list', q: view.q, id: view.id }; draw(); }
   if (act === 'addcontact') document.getElementById('contacts').insertAdjacentHTML('beforeend', contactRow());
   if (act === 'rmcontact') b.closest('fieldset.contact').remove();
