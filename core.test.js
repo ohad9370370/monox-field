@@ -291,3 +291,127 @@ test('byUrgency: באיחור ותקוע בראש, אחריהם לפי תארי�
     ['באיחור', 'תקוע', 'דורש טיפול', 'תקין היום', 'תקין מחר', 'תקין בלי תאריך', 'מוקפא']);
   assert.equal(list[0].name, 'מוקפא'); // לא משנה את המערך המקורי
 });
+
+// ---------- שלב 5: נחיתות ----------
+import {
+  signersNeededFor, langsForNationality, translatorMatch, landingGaps, coverageWindow,
+  scoreboard, companyScore, valueTier, scoreVerdict, validateEvent, validateClose, hasSigning,
+} from './core.js';
+
+test('signersNeededFor: מחתים לכל 6 עובדים', () => {
+  assert.equal(signersNeededFor(0, 'building'), 0);
+  assert.equal(signersNeededFor(1, 'building'), 1);
+  assert.equal(signersNeededFor(6, 'building'), 1);
+  assert.equal(signersNeededFor(7, 'building'), 2);
+  assert.equal(signersNeededFor(18, 'agriculture'), 3);
+  assert.equal(signersNeededFor('abc', 'building'), 0);
+});
+
+test('hasSigning: בנייה וחקלאות כן, סיעוד לא', () => {
+  assert.equal(hasSigning('building'), true);
+  assert.equal(hasSigning('agriculture'), true);
+  assert.equal(hasSigning('care'), false);
+});
+
+test('התאמת מתורגמן: מכריעים רק כששני הנתונים ידועים', () => {
+  assert.deepEqual(langsForNationality('הודו'), ['הינדית', 'אנגלית', "פנג'אבית", 'טמילית']);
+  assert.deepEqual(langsForNationality(''), []);
+  assert.equal(translatorMatch('רוסית', 'מולדובה'), 'match');
+  assert.equal(translatorMatch('תאית', 'הודו'), 'mismatch');
+  assert.equal(translatorMatch('תאית', 'ארץ לא מוכרת'), 'unknown');
+  assert.equal(translatorMatch('', 'הודו'), 'unknown');
+});
+
+const EV = {
+  type: 'landing', status: 'scheduled', domain: 'building', date: '2026-12-30', time: '08:00',
+  companyId: 'co1', agentUid: 'u1', workerCount: 12, nationality: 'הודו',
+  signers: ['s1', 's2'], signersNeeded: 2, translator: { translatorId: 't1', name: 'רג׳', language: 'הינדית' },
+};
+
+test('landingGaps: נחיתה מכוסה מחזירה רשימה ריקה', () => {
+  assert.deepEqual(landingGaps(EV, '2026-12-29'), []);
+});
+
+test('landingGaps: כל פער נתפס', () => {
+  const T = '2026-12-29';
+  assert.deepEqual(landingGaps({ ...EV, signers: ['s1'] }, T), ['חסר מחתים אחד']);
+  assert.deepEqual(landingGaps({ ...EV, signers: [] }, T), ['חסרים 2 מחתימים']);
+  assert.deepEqual(landingGaps({ ...EV, translator: null }, T), ['אין מתורגמן']);
+  assert.deepEqual(landingGaps({ ...EV, translator: { ...EV.translator, language: 'תאית' } }, T), ['המתורגמן דובר תאית ולא את שפת הודו']);
+  assert.deepEqual(landingGaps({ ...EV, agentUid: '' }, T), ['אין מנהל נחיתה']);
+  assert.deepEqual(landingGaps({ ...EV, workerCount: 0, signersNeeded: 0 }, T), ['לא ידוע כמה עובדים']);
+  assert.deepEqual(landingGaps({ ...EV, date: '2026-12-28' }, T), ['עבר התאריך ולא דווח סיום']);
+  assert.deepEqual(landingGaps({ ...EV, date: '2026-12-28', status: 'completed' }, T), []);
+  assert.deepEqual(landingGaps({ ...EV, domain: 'agriculture', agentUid: '' }, T), ['אין מנהל החתמה']);
+});
+
+test('coverageWindow: שבועיים קדימה ועבר שלא דווח, בלי מבוטלות', () => {
+  const T = '2026-12-29';
+  const list = [
+    { id: 'a', date: '2027-01-12', time: '', status: 'scheduled' },  // יום 14 — בפנים
+    { id: 'b', date: '2027-01-13', time: '', status: 'scheduled' },  // יום 15 — בחוץ
+    { id: 'c', date: '2026-12-01', time: '', status: 'scheduled' },  // עבר שלא דווח
+    { id: 'd', date: '2026-12-01', time: '', status: 'completed' },  // עבר שדווח
+    { id: 'e', date: '2026-12-30', time: '', status: 'cancelled' },
+    { id: 'f', date: T, time: '09:00', status: 'completed' },       // היום, דווח — בפנים
+    { id: 'g', date: T, time: '07:00', status: 'scheduled' },
+  ];
+  assert.deepEqual(coverageWindow(list, T).map((e) => e.id), ['c', 'g', 'f', 'a']);
+});
+
+const EVS = [
+  { companyId: 'A', status: 'completed', date: '2026-10-01', workerCount: 10, arrived: 10, signedTotal: 9 },
+  { companyId: 'A', status: 'completed', date: '2026-11-01', workerCount: 10, arrived: 10, signedTotal: 9 },
+  { companyId: 'B', status: 'completed', date: '2026-11-05', workerCount: 10, arrived: 10, signedTotal: 5 },
+  { companyId: 'C', status: 'scheduled', date: '2027-01-05', workerCount: 20 },
+  { companyId: 'C', status: 'cancelled', date: '2026-12-05', workerCount: 20, arrived: 20, signedTotal: 20 },
+];
+
+test('scoreboard: מבוטלות לא נספרות; רק מי שהפיק מדורג', () => {
+  const b = scoreboard(EVS);
+  assert.deepEqual(companyScore(b, 'A'), { planned: 2, expected: 20, done: 2, arrived: 20, accounts: 18, lastLanding: '2026-11-01', rank: 1, of: 2, rate: 90 });
+  assert.equal(companyScore(b, 'B').rank, 2);
+  assert.deepEqual(companyScore(b, 'C'), { planned: 1, expected: 20, done: 0, arrived: 0, accounts: 0, lastLanding: '2027-01-05', rank: null, of: 2, rate: null });
+  assert.equal(companyScore(b, 'nobody').planned, 0);
+});
+
+test('valueTier: עשירון עליון, אמצע, תחתית, טרם הפיק', () => {
+  const evs = Array.from({ length: 10 }, (_, i) => ({ companyId: 'c' + i, status: 'completed', date: '2026-11-01', arrived: 100, signedTotal: 100 - i }));
+  const b = scoreboard(evs);
+  assert.equal(valueTier(companyScore(b, 'c0')), 'high');
+  assert.equal(valueTier(companyScore(b, 'c1')), 'high');  // 20% מ-10 = 2
+  assert.equal(valueTier(companyScore(b, 'c2')), 'mid');
+  assert.equal(valueTier(companyScore(b, 'c5')), 'mid');   // 60% מ-10 = 6
+  assert.equal(valueTier(companyScore(b, 'c6')), 'low');
+  assert.equal(valueTier(companyScore(b, 'x')), 'none');
+});
+
+test('scoreVerdict: לפי סדר הקדימויות', () => {
+  const b = scoreboard(EVS);
+  assert.equal(scoreVerdict(companyScore(b, 'x'), 'building').text, 'עדיין לא הייתה נחיתה. אין נתוני תפוקה.');
+  assert.equal(scoreVerdict(companyScore(b, 'C'), 'building').text, 'נחיתה אחת נקבעה ולא נסגרה בדיווח.');
+  assert.equal(scoreVerdict(companyScore(b, 'A'), 'building').tone, 'ok');        // בצמרת, יחס 90%
+  assert.equal(scoreVerdict(companyScore(b, 'B'), 'agriculture').text, 'החתמה אחת ויחס החתמה חלש. שווה לבדוק למה.');
+});
+
+test('validateEvent', () => {
+  const T = '2026-12-29';
+  const ok = { companyId: 'co1', date: '2026-12-30', time: '08:00', workerCount: 12, nationality: 'הודו', signersNeeded: 2, signers: [] };
+  assert.equal(validateEvent(ok, T), '');
+  assert.notEqual(validateEvent({ ...ok, companyId: '' }, T), '');
+  assert.notEqual(validateEvent({ ...ok, date: '30/12/2026' }, T), '');
+  assert.notEqual(validateEvent({ ...ok, time: '25:00' }, T), '');
+  assert.equal(validateEvent({ ...ok, time: '' }, T), '');                        // שעה לא ידועה עדיין
+  assert.notEqual(validateEvent({ ...ok, workerCount: -1 }, T), '');
+  assert.notEqual(validateEvent({ ...ok, workerCount: 2.5 }, T), '');
+  assert.notEqual(validateEvent({ ...ok, signers: ['a', 'b', 'c'] }, T), '');      // יותר מחתימים ממה שנדרש
+  assert.notEqual(validateEvent({ ...ok, date: '2026-12-01' }, T, true), '');      // נחיתה חדשה בעבר
+  assert.equal(validateEvent({ ...ok, date: '2026-12-01' }, T, false), '');        // עריכה של קיימת — מותר
+});
+
+test('validateClose: אי אפשר להחתים יותר ממי שהגיע', () => {
+  assert.equal(validateClose({ arrived: 10, signerResults: [{ signerId: 'a', signed: 6 }, { signerId: 'b', signed: 4 }] }), '');
+  assert.notEqual(validateClose({ arrived: 10, signerResults: [{ signerId: 'a', signed: 11 }] }), '');
+  assert.notEqual(validateClose({ arrived: -1, signerResults: [] }), '');
+  assert.notEqual(validateClose({ arrived: 5, signerResults: [{ signerId: 'a', signed: 1.5 }] }), '');
+});

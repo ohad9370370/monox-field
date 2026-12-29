@@ -1,4 +1,5 @@
-// מסך התאגידים: רשימה + חיפוש, כרטיס, עריכה, לקיחת בעלות, מחיקה רכה.
+// המסכים הראשיים: היום שלי, תאגידים (רשימה, כרטיס, עריכה, בעלות, מחיקה רכה),
+// נחיתות וכיסוי, מאגר מחתימים ומתורגמנים. מצב אחד ומפת לחיצות אחת לכולם.
 // הנתונים מגיעים בסנכרון חי (onSnapshot) — שינוי של משתמש אחד נראה לאחרים בלי רענון.
 // התיחום למחלקה הוא בשאילתה עצמה (where domain in), והחוקים דורשים אותו.
 import { collection, query, where, onSnapshot, doc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
@@ -7,7 +8,10 @@ import {
   searchCompanies, canEditCompany, canClaimCompany, validateCompanyForm, diffFields,
   companyFlag, FLAGS, HEALTH, manualStages, todayIso, ACTIVE_STAGES,
   USER_PROFILES, WEEKLY_MEETING_TARGET, meetingsInWeek, byUrgency,
+  hasSigning, SIGNING, coverageWindow, landingGaps, scoreboard, companyScore, valueTier, scoreVerdict, VALUE_TIERS,
 } from './core.js';
+import { eventRow, eventCardHtml, drawEventForm, drawCloseForm, cancelEvent, scoreHtml } from './events.js';
+import { resourcesHtml, drawResourceForm } from './resources.js';
 import { db, commit } from './firebase.js';
 import { loadMeetings, meetingsHtml, drawMeetingForm } from './meetings.js';
 
@@ -24,7 +28,12 @@ let loadError = '';
 let unsub = null;
 let mine = null;     // הפגישות שאני מוביל (לטבעת השבועית); 'error' אם הטעינה נכשלה
 let unsubMine = null;
-let home = 'list';   // 'today' | 'list' — לאן "חזרה" מחזירה
+let events = [];     // נחיתות בתחום המחלקות שיש בהן החתמה
+let signers = [];
+let translators = [];
+let unsubMore = [];  // נחיתות, מחתימים, מתורגמנים
+let home = 'list';   // 'today' | 'list' | 'landings' | 'resources' — לאן "חזרה" מחזירה
+const FORMS = ['form', 'meeting', 'eventForm', 'closeForm', 'resForm'];
 let view = { name: 'list', q: '', id: null, all: false, poolQ: '' };
 
 export function showCompanies(root, me, tab = home) {
@@ -38,8 +47,9 @@ export function showCompanies(root, me, tab = home) {
 export function hideCompanies() { ctx = null; }
 
 export function stopCompanies() {
-  unsub?.(); unsubMine?.();
-  unsub = null; unsubMine = null; mine = null; ctx = null; all = []; loaded = false;
+  unsub?.(); unsubMine?.(); unsubMore.forEach((u) => u());
+  unsub = null; unsubMine = null; unsubMore = []; mine = null; ctx = null; all = []; loaded = false;
+  events = []; signers = []; translators = [];
   view = { name: 'list', q: '', id: null, all: false, poolQ: '' };
 }
 
@@ -63,11 +73,42 @@ function subscribe() {
     mine = snap.docs.map((d) => d.data());
     if (view.name === 'today') redraw();
   }, () => { mine = 'error'; if (view.name === 'today') redraw(); });
+
+  // ponytail: כל הנחיתות במחלקה, בזמן אמת — מזה מחושבים הניקוד והכיסוי. באלפים: חלון תאריכים + ניקוד שמור
+  const signing = domains.filter(hasSigning);
+  if (signing.length) {
+    unsubMore.push(onSnapshot(query(collection(db, 'events'), where('domain', 'in', signing)), (snap) => {
+      events = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      updateGapBadge();
+      redraw();
+    }, (err) => console.warn('events', err.code)));
+  }
+  for (const [name, set] of [['signers', (l) => { signers = l; }], ['translators', (l) => { translators = l; }]]) {
+    unsubMore.push(onSnapshot(collection(db, name), (snap) => {
+      set(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      redraw();
+    }, (err) => console.warn(name, err.code)));
+  }
+}
+
+// נחיתות של תאגידים שנמחקו לא נספרות בניקוד ולא מוצגות (כמו בדמו: הניקוד נבנה מהתאגידים הקיימים)
+function liveEvents() {
+  const ids = new Set(all.map((c) => c.id));
+  return events.filter((e) => ids.has(e.companyId));
+}
+
+// מונה הפערים על לשונית הנחיתות — הדרך לדעת שיש עבודה בלי להיכנס למסך
+function updateGapBadge() {
+  const tab = document.getElementById('landings');
+  if (!tab || !ctx || !can('viewCoverage', ctx.me)) return;
+  const today = todayIso();
+  const n = coverageWindow(liveEvents(), today).filter((e) => landingGaps(e, today).length).length;
+  tab.textContent = n ? `נחיתות (${n} עם פערים)` : 'נחיתות';
 }
 
 // טופס פתוח לא מצויר מחדש — אחרת מה שהמשתמש מקליד נמחק
 function redraw() {
-  if (ctx && view.name !== 'form' && view.name !== 'meeting') draw();
+  if (ctx && !FORMS.includes(view.name)) draw();
 }
 
 function draw() {
@@ -77,8 +118,44 @@ function draw() {
     if (c) return drawCard(c);
     view = { ...view, name: home, id: null };
   }
+  if (view.name === 'event') {
+    const ev = events.find((x) => x.id === view.id);
+    if (ev) return drawEvent(ev);
+    view = { ...view, name: home, id: null };
+  }
+  updateGapBadge();
   if (view.name === 'today') return drawToday();
+  if (view.name === 'landings') return drawLandings();
+  if (view.name === 'resources') return drawResources();
   drawList();
+}
+
+// ---------- נחיתות וכיסוי (האפיון §8.2, §9.5) ----------
+
+function drawLandings() {
+  const { root, me } = ctx;
+  root.onclick = onClick;
+  const today = todayIso();
+  let list = view.allEvents ? liveEvents().sort((a, b) => b.date.localeCompare(a.date)) : coverageWindow(liveEvents(), today);
+  if (view.onlyGaps) list = list.filter((e) => e.status !== 'cancelled' && landingGaps(e, today).length);
+  root.innerHTML = `
+    <div class="bar">
+      ${can('createLandings', me) ? '<button type="button" data-act="newEvent">נחיתה חדשה</button>' : ''}
+      <label class="check"><input type="checkbox" data-act="onlyGaps" ${view.onlyGaps ? 'checked' : ''}> רק עם פערים</label>
+      <label class="check"><input type="checkbox" data-act="allEvents" ${view.allEvents ? 'checked' : ''}> כל הנחיתות, גם ישנות</label>
+    </div>
+    <p class="muted" role="status">${view.allEvents ? 'כל הנחיתות, מהחדשה לישנה' : 'שבועיים קדימה, ונחיתות שעברו ולא דווחו'} · ${esc(list.length)}</p>
+    <ul class="list">${list.map((e) => eventRow(e, today)).join('') || '<li class="muted">אין נחיתות להציג.</li>'}</ul>`;
+}
+
+function drawEvent(ev) {
+  ctx.root.onclick = onClick;
+  ctx.root.innerHTML = eventCardHtml(ev, { me: ctx.me, signers, translators, today: todayIso() });
+}
+
+function drawResources() {
+  ctx.root.onclick = onClick;
+  ctx.root.innerHTML = resourcesHtml(signers, translators);
 }
 
 // ---------- היום שלי (האפיון §9.1) ----------
@@ -97,13 +174,15 @@ function drawToday() {
   const today = todayIso();
   const my = byUrgency(all.filter((c) => c.agentUid === me.uid), today);
   const due = my.filter((c) => c.nextAction?.date === today);
+  const todayEvents = liveEvents().filter((e) => e.date === today && e.agentUid === me.uid && e.status !== 'cancelled');
   const shown = view.all ? my : my.slice(0, MY_CAP);
   const naLine = (c) => (c.nextAction?.what ? `${esc(c.nextAction.what)} · <span dir="ltr">${esc(c.nextAction.date)}</span>` : 'אין פעולה הבאה');
   root.innerHTML = `
     ${weekHtml(me, today)}
     <h2>להיום</h2>
+    ${todayEvents.length ? `<ul class="list">${todayEvents.map((e) => eventRow(e, today)).join('')}</ul>` : ''}
     ${due.length ? `<ul class="list">${due.map((c) => companyRow(c, today, esc(c.nextAction.what))).join('')}</ul>`
-      : '<p class="muted">אין פעולות שנקבעו להיום.</p>'}
+      : (todayEvents.length ? '' : '<p class="muted">אין פעולות שנקבעו להיום.</p>')}
     <h2>התאגידים שלי (${esc(my.length)})</h2>
     ${my.length ? `<ul class="list">${shown.map((c) => companyRow(c, today, naLine(c))).join('')}</ul>`
       : '<p class="muted">אין לך עדיין תאגידים. אפשר לקחת בעלות מהרשימה למטה, או ממסך התאגידים.</p>'}
@@ -226,6 +305,8 @@ function drawCard(c) {
   const emails = c.emails || {};
   const today = todayIso();
   const na = c.nextAction;
+  const sc = companyScore(scoreboard(liveEvents()), c.id);
+  const mineEvents = events.filter((e) => e.companyId === c.id).sort((a, b) => b.date.localeCompare(a.date));
   if (meetings.id !== c.id) {
     meetings = { id: c.id, list: null };
     loadMeetings(c).then((list) => {
@@ -256,6 +337,11 @@ function drawCard(c) {
         <li><strong>${esc(p.name)}</strong>${p.role ? ` <span class="muted">· ${esc(p.role)}</span>` : ''}<br>
           ${phoneLinks(p.phone)}${p.phone && p.email ? ' · ' : ''}${mailLink(p.email)}</li>`).join('')}</ul>` : ''}
       ${c.notes ? `<h2>הערות</h2><p class="notes">${esc(c.notes)}</p>` : ''}
+      ${hasSigning(c.domain) ? `
+        <h2>${esc(SIGNING[c.domain].plural)}</h2>
+        ${scoreHtml(sc, valueTier(sc), scoreVerdict(sc, c.domain), VALUE_TIERS[valueTier(sc)], c)}
+        ${mineEvents.length ? `<ul class="list">${mineEvents.map((e) => eventRow(e, today, false)).join('')}</ul>` : ''}
+        ${can('createLandings', me) ? `<div class="bar"><button type="button" class="secondary" data-act="newEvent">${esc(SIGNING[c.domain].label)} חדשה</button></div>` : ''}` : ''}
       <h2>פגישות</h2>
       <div id="meetings">${meetingsHtml(meetings.list, c.domain)}</div>
       <p id="msg" role="alert"></p>
@@ -460,6 +546,47 @@ function onClick(e) {
     });
   }
   if (act === 'cancel') { view = { ...view, name: view.id ? 'card' : home }; draw(); }
+  if (act === 'event') { view = { ...view, ret: { name: view.name, id: view.id }, name: 'event', id: b.dataset.id }; draw(); window.scrollTo(0, 0); }
+  if (act === 'back') { view = { ...view, ...(view.name === 'event' && view.ret ? view.ret : { name: home, id: null }), ret: null }; draw(); }
+  if (act === 'onlyGaps') { view.onlyGaps = b.checked; draw(); }
+  if (act === 'allEvents') { view.allEvents = b.checked; draw(); }
+  if (act === 'newEvent' || act === 'editEvent') {
+    const ev = act === 'editEvent' ? events.find((x) => x.id === view.id) : null;
+    const back = { name: view.name, id: view.id, ret: view.ret };
+    view = { ...view, name: 'eventForm' };
+    drawEventForm(ctx.root, ev, { me, companies: all, signers, translators, companyId: back.name === 'card' ? back.id : '' }, (saved, queued, id) => {
+      view = saved && !ev ? { ...view, name: 'event', id, ret: { name: back.name, id: back.id } } : { ...view, ...back };
+      draw();
+      if (queued) notify(QUEUED);
+    });
+  }
+  if (act === 'closeEvent') {
+    const ev = events.find((x) => x.id === view.id);
+    if (!ev) return;
+    view = { ...view, name: 'closeForm' };
+    drawCloseForm(ctx.root, ev, { me, signers }, (saved, queued) => {
+      view = { ...view, name: 'event' };
+      draw();
+      if (queued) notify(QUEUED);
+    });
+  }
+  if (act === 'cancelEvent') {
+    const ev = events.find((x) => x.id === view.id);
+    if (ev && confirm(`לבטל את הנחיתה של ${ev.companyName} ב-${ev.date}? היא תישאר ברשומות כמבוטלת.`)) {
+      cancelEvent(ev, me).then((queued) => { if (queued) notify(QUEUED); },
+        (e2) => notify(e2.code === 'permission-denied' ? 'אין הרשאה לבטל' : 'הביטול נכשל. נסו שוב', true));
+    }
+  }
+  if (act === 'resNew' || act === 'resEdit') {
+    const kind = b.dataset.kind;
+    const r = act === 'resEdit' ? (kind === 'signers' ? signers : translators).find((x) => x.id === b.dataset.id) : null;
+    view = { ...view, name: 'resForm' };
+    drawResourceForm(ctx.root, kind, r, me, (saved, queued) => {
+      view = { ...view, name: 'resources' };
+      draw();
+      if (queued) alert(QUEUED);
+    });
+  }
   if (act === 'addcontact') document.getElementById('contacts').insertAdjacentHTML('beforeend', contactRow());
   if (act === 'rmcontact') b.closest('fieldset.contact').remove();
   if (act === 'claim') {

@@ -1,6 +1,6 @@
 import { onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import { doc, getDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { esc, USER_PROFILES, authErrorText, can } from './core.js';
+import { esc, USER_PROFILES, authErrorText, can, hasSigning } from './core.js';
 import { auth, db, wipeAndSignOut } from './firebase.js';
 import { renderUsers } from './users.js';
 import { showCompanies, hideCompanies, stopCompanies } from './companies.js';
@@ -93,6 +93,8 @@ function renderHome(user) {
       <div class="bar">
         ${can('viewSchedule', user) ? '<button type="button" class="secondary" id="today">היום שלי</button>' : ''}
         <button type="button" class="secondary" id="companies">תאגידים</button>
+        ${(user.domains || []).some(hasSigning) ? '<button type="button" class="secondary" id="landings">נחיתות</button>' : ''}
+        ${can('manageResources', user) ? '<button type="button" class="secondary" id="resources">מחתימים ומתורגמנים</button>' : ''}
         ${can('manageUsers', user) ? '<button type="button" class="secondary" id="users">ניהול משתמשים</button><button type="button" class="secondary" id="backup">גיבוי</button>' : ''}
         ${logoutButton()}
       </div>
@@ -105,6 +107,8 @@ function renderHome(user) {
   showCompanies(view, user, can('viewSchedule', user) ? 'today' : 'list');
   document.getElementById('today')?.addEventListener('click', () => showCompanies(view, user, 'today'));
   document.getElementById('companies').addEventListener('click', () => showCompanies(view, user, 'list'));
+  document.getElementById('landings')?.addEventListener('click', () => showCompanies(view, user, 'landings'));
+  document.getElementById('resources')?.addEventListener('click', () => showCompanies(view, user, 'resources'));
   document.getElementById('users')?.addEventListener('click', () => {
     hideCompanies();
     renderUsers(view, user, () => showCompanies(view, user));
@@ -113,7 +117,7 @@ function renderHome(user) {
     e.target.disabled = true;
     try {
       const n = await downloadBackup(user);
-      alert(`הגיבוי ירד: ${n.companies} תאגידים, ${n.users} משתמשים, ${n.auditLog} רשומות יומן.`);
+      alert(`הגיבוי ירד: ${n.companies} תאגידים, ${n.meetings} פגישות, ${n.events} נחיתות, ${n.users} משתמשים, ${n.auditLog} רשומות יומן.`);
     } catch (err) {
       alert(`הגיבוי נכשל: ${err.code || err.message}`);
     }

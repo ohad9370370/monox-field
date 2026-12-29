@@ -11,6 +11,10 @@ export async function downloadBackup(me) {
     users: await read(collection(db, 'users')),
     // כולל תאגידים שנמחקו (מחיקה רכה) — גיבוי שלם
     companies: await read(query(collection(db, 'companies'), where('domain', 'in', me.domains))),
+    meetings: await read(query(collection(db, 'meetings'), where('domain', 'in', me.domains))),
+    events: await read(query(collection(db, 'events'), where('domain', 'in', me.domains))),
+    signers: await read(collection(db, 'signers')),
+    translators: await read(collection(db, 'translators')),
     auditLog: await read(collection(db, 'auditLog')),
   };
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
@@ -19,5 +23,5 @@ export async function downloadBackup(me) {
   a.download = `monox-backup-${data.exportedAt.slice(0, 10)}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  return { users: data.users.length, companies: data.companies.length, auditLog: data.auditLog.length };
+  return Object.fromEntries(Object.entries(data).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.length]));
 }

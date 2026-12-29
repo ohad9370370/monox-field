@@ -72,7 +72,7 @@ service cloud.firestore {
       return d.keys().hasOnly(['name', 'domain', 'sector', 'stage', 'agentUid', 'agentName',
           'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
           'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deletedAt', 'deletedBy', 'legacy',
-          'health', 'nextAction', 'lastContact'])
+          'health', 'nextAction', 'lastContact', 'convertedAt', 'firstEvent'])
         && d.get('health', 'ok') in ['ok', 'attention', 'frozen']
         && (d.get('nextAction', null) == null || validNextAction(d.nextAction))
         && d.get('lastContact', '') is string && d.get('lastContact', '').size() <= 10
@@ -91,10 +91,21 @@ service cloud.firestore {
         && n.date is string && n.date.size() <= 10;
     }
 
-    // שלב 7 ("פעיל") לעולם לא נבחר ביד — הוא נגזר מנחיתה ראשונה (שלב 5 בתוכנית).
+    // שלב 7 ("פעיל") לעולם לא נבחר ביד — רק converting() מעלה אליו.
     // מתאגיד פעיל יוצאים רק לרדום.
     function okStage(before, after) {
       return after == before || (after != 7 && (before != 7 || after == 8));
+    }
+
+    // המרה לשלב 7: באותו batch נוצרת נחיתה חדשה לתאגיד הזה (קיימת אחרי, לא קיימת לפני),
+    // ו-convertedAt הוא התאריך שלה. אי אפשר "להמציא" המרה בלי נחיתה אמיתית.
+    function converting(id) {
+      let ev = request.resource.data.get('firstEvent', '');
+      let path = /databases/$(database)/documents/events/$(ev);
+      return ev is string && ev != '' && request.resource.data.stage == 7
+        && !exists(path) && existsAfter(path)
+        && getAfter(path).data.companyId == id
+        && request.resource.data.convertedAt == getAfter(path).data.date;
     }
 
     function changedKeys() {
@@ -132,9 +143,11 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && (!changedKeys().hasAny(['deletedAt', 'deletedBy']) || hasPerm('editAllCompanies'))
         && (!changedKeys().hasAny(['agentUid']) || okAgentChange())
-        && okStage(resource.data.stage, request.resource.data.stage)
+        && (okStage(resource.data.stage, request.resource.data.stage) || converting(id))
+        && (!changedKeys().hasAny(['convertedAt', 'firstEvent']) || converting(id))
         && (hasPerm('editAllCompanies') || resource.data.agentUid == request.auth.uid
-            || changedKeys().hasOnly(['agentUid', 'agentName', 'updatedAt', 'updatedBy']));
+            || changedKeys().hasOnly(['agentUid', 'agentName', 'updatedAt', 'updatedBy'])
+            || (converting(id) && changedKeys().hasOnly(['stage', 'convertedAt', 'firstEvent', 'updatedAt', 'updatedBy'])));
 
       // מחיקה רכה בלבד: deletedAt. מחיקה פיזית אסורה לכולם (האפיון §13.2 סעיף 7)
       allow delete: if false;
@@ -174,6 +187,128 @@ service cloud.firestore {
         && (d.get('nextAction', null) == null || validNextAction(d.nextAction))
         && d.get('helpNeeded', false) is bool
         && d.get('helpWhat', '') is string && d.get('helpWhat', '').size() <= 500;
+    }
+
+    // ---------- נחיתות (אירועי החתמה) ----------
+    // OX Agent: [javascript-authorization-security] פתיחה/עריכה/ביטול = createLandings, סגירה = closeLandings,
+    // עקיפת איוש = overrideStaffing; תמיד בתחום המחלקה ובתאגיד קיים מאותה מחלקה. אין מחיקה.
+    match /events/{id} {
+      allow read: if isMember() && resource.data.domain in me().domains;
+
+      allow create: if isMember() && hasPerm('createLandings')
+        && validEvent(request.resource.data)
+        && request.resource.data.status == 'scheduled'
+        && noClosing(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && staffingOk(request.resource.data, null)
+        && eventCompanyOk(request.resource.data, true);
+
+      allow update: if isMember()
+        && resource.data.domain in me().domains
+        && resource.data.status == 'scheduled' // נסגר או בוטל — סופי
+        && validEvent(request.resource.data)
+        && request.resource.data.domain == resource.data.domain
+        && request.resource.data.companyId == resource.data.companyId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && ((hasPerm('createLandings')
+              && request.resource.data.status in ['scheduled', 'cancelled']
+              && noClosing(request.resource.data)
+              && staffingOk(request.resource.data, resource.data)
+              && eventCompanyOk(request.resource.data, false))
+          || (hasPerm('closeLandings')
+              && request.resource.data.status == 'completed'
+              && closingOk(request.resource.data)
+              && changedKeys().hasOnly(['status', 'arrived', 'signedTotal', 'signerResults',
+                   'landingNotes', 'closedBy', 'closedAt', 'updatedAt', 'updatedBy'])));
+
+      // ponytail: נחיתה לא נמחקת — מבטלים (status: cancelled). תיקון סגירה: בעתיד, בידי מנהל
+      allow delete: if false;
+    }
+
+    function validEvent(d) {
+      return d.keys().hasOnly(['type', 'status', 'domain', 'date', 'time', 'companyId', 'companyName',
+          'agentUid', 'agentName', 'workerCount', 'nationality', 'flightNumber', 'contactPerson',
+          'signers', 'signersNeededAuto', 'signersNeeded', 'signersNeededBy', 'signersNeededByName',
+          'translator', 'notes', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy',
+          'arrived', 'signedTotal', 'signerResults', 'landingNotes', 'closedBy', 'closedAt'])
+        && d.type == 'landing'
+        && d.status in ['scheduled', 'completed', 'cancelled']
+        && d.domain in ['building', 'agriculture'] && d.domain in me().domains
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.time is string && (d.time == '' || d.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
+        && d.companyId is string && d.companyName is string && d.companyName.size() <= 120
+        && d.agentUid is string && d.agentName is string
+        && d.workerCount is int && d.workerCount >= 0 && d.workerCount <= 500
+        // מחתים לכל 6 עובדים, מעוגל למעלה — בכפל, כדי לא להיתלות בחלוקת שלמים
+        && d.signersNeededAuto is int
+        && ((d.workerCount == 0 && d.signersNeededAuto == 0)
+            || (d.workerCount > 0 && d.signersNeededAuto * 6 >= d.workerCount && (d.signersNeededAuto - 1) * 6 < d.workerCount))
+        && d.signersNeeded is int && d.signersNeeded >= 0 && d.signersNeeded <= 100
+        && d.signers is list && d.signers.size() <= d.signersNeeded
+        && d.signersNeededBy is string && d.signersNeededByName is string
+        && (d.translator == null || (d.translator is map && d.translator.keys().hasOnly(['translatorId', 'name', 'language'])))
+        && d.nationality is string && d.nationality.size() <= 40
+        && d.flightNumber is string && d.flightNumber.size() <= 20
+        && d.contactPerson is string && d.contactPerson.size() <= 80
+        && d.notes is string && d.notes.size() <= 2000
+        && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+    }
+
+    function noClosing(d) {
+      return !d.keys().hasAny(['arrived', 'signedTotal', 'signerResults', 'landingNotes', 'closedBy', 'closedAt']);
+    }
+
+    function closingOk(d) {
+      return d.arrived is int && d.arrived >= 0 && d.arrived <= 1000
+        && d.signedTotal is int && d.signedTotal >= 0 && d.signedTotal <= d.arrived
+        && d.signerResults is list && d.signerResults.size() <= 50
+        && d.landingNotes is string && d.landingNotes.size() <= 2000
+        && d.closedBy == request.auth.uid && d.closedAt == request.time;
+    }
+
+    // לפי החישוב; או עקיפה בשמי עם overrideStaffing; או בלי לגעת באיוש שמישהו אחר קבע
+    function staffingOk(d, old) {
+      return (d.signersNeeded == d.signersNeededAuto && d.signersNeededBy == '')
+        || (hasPerm('overrideStaffing') && d.signersNeededBy == request.auth.uid)
+        || (old != null && d.signersNeeded == old.signersNeeded && d.signersNeededBy == old.signersNeededBy
+            && d.signersNeededAuto == old.signersNeededAuto);
+    }
+
+    // התאגיד קיים, באותה מחלקה, לא נמחק. בפתיחה: מנהל הנחיתה הוא איש השטח של התאגיד,
+    // והתאגיד פעיל אחרי הכתיבה (המרה באותו batch אם צריך)
+    function eventCompanyOk(d, isNew) {
+      let path = /databases/$(database)/documents/companies/$(d.companyId);
+      let c = get(path).data;
+      return c.domain == d.domain && c.deletedAt == null
+        && (!isNew || (d.agentUid == c.agentUid && getAfter(path).data.stage == 7));
+    }
+
+    // ---------- מחתימים ומתורגמנים: מאגר משותף, כל אחד בפנים קורא, manageResources כותב ----------
+    function validResource(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.phone is string && d.phone.size() <= 30
+        && d.active is bool
+        && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+    }
+
+    match /signers/{id} {
+      allow read: if isMember();
+      allow create, update: if isMember() && hasPerm('manageResources')
+        && request.resource.data.keys().hasOnly(['name', 'phone', 'active', 'updatedAt', 'updatedBy'])
+        && validResource(request.resource.data);
+      allow delete: if false; // מוציאים מהמאגר עם active: false — נחיתות ישנות עדיין מפנות אליו
+    }
+
+    match /translators/{id} {
+      allow read: if isMember();
+      allow create, update: if isMember() && hasPerm('manageResources')
+        && request.resource.data.keys().hasOnly(['name', 'phone', 'language', 'active', 'updatedAt', 'updatedBy'])
+        && validResource(request.resource.data)
+        && request.resource.data.language is string
+        && request.resource.data.language.size() > 0 && request.resource.data.language.size() <= 40;
+      allow delete: if false;
     }
 
     // כל השאר נעול עד שהשלבים הבאים יפתחו אותו במפורש

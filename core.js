@@ -400,3 +400,156 @@ export function byUrgency(list, today) {
     .sort((a, b) => a.f - b.f || a.d.localeCompare(b.d) || a.c.name.localeCompare(b.c.name, 'he'))
     .map((x) => x.c);
 }
+
+// ---------- אירועי החתמה (האפיון §4.2, §5.2, §7.1, §7.6) ----------
+// בבנייה ובחקלאות יש אירוע החתמה מרוכז; בסיעוד אין, והמסכים שלו לא קיימים שם.
+export const SIGNING = {
+  building:    { label: 'נחיתה', plural: 'נחיתות', hasFlight: true, ratio: 6 },
+  agriculture: { label: 'החתמה', plural: 'החתמות', hasFlight: false, ratio: 6 },
+};
+export function hasSigning(domain) { return Boolean(SIGNING[domain]); }
+function signLabel(domain) { return (SIGNING[domain] || SIGNING.building).label; }
+function signPlural(domain) { return (SIGNING[domain] || SIGNING.building).plural; }
+
+export function signersNeededFor(workerCount, domain) {
+  const n = Number(workerCount) || 0;
+  return n <= 0 ? 0 : Math.ceil(n / (SIGNING[domain] || SIGNING.building).ratio);
+}
+
+// הלאום בנחיתה אינו שם השפה — "הודו" אינו "הינדית". מועתק מהדמו
+export const NATION_LANGS = {
+  'הודו': ['הינדית', 'אנגלית', "פנג'אבית", 'טמילית'],
+  'סין': ['סינית', 'מנדרינית'],
+  'מולדובה': ['רומנית', 'רוסית'],
+  'אוקראינה': ['אוקראינית', 'רוסית'],
+  'רוסיה': ['רוסית'],
+  'סרי לנקה': ['סינהלית', 'טמילית', 'אנגלית'],
+  'נפאל': ['נפאלית'],
+  'תאילנד': ['תאית'],
+  'אוזבקיסטן': ['אוזבקית', 'רוסית'],
+  'טורקיה': ['טורקית'],
+  'פיליפינים': ['טגלוג', 'אנגלית'],
+  'מרוקו': ['ערבית', 'צרפתית'],
+};
+
+export function langsForNationality(nat) {
+  const n = String(nat || '').trim();
+  if (!n) return [];
+  const key = Object.keys(NATION_LANGS).find((k) => n.includes(k) || k.includes(n));
+  return key ? NATION_LANGS[key] : [];
+}
+
+// כשאחד הנתונים חסר — לא מכריעים. מיפוי חסר אינו אזהרה
+export function translatorMatch(language, nat) {
+  const langs = langsForNationality(nat);
+  const mine = String(language || '').trim();
+  if (!langs.length || !mine) return 'unknown';
+  return langs.some((l) => mine.includes(l) || l.includes(mine)) ? 'match' : 'mismatch';
+}
+
+// הפערים בנחיתה אחת. ריק = מכוסה.
+// ponytail: הפער "אף אחד לא משובץ לנתב"ג" נשען על לוח הסבב — נכנס בשלב 6
+export function landingGaps(ev, today) {
+  const gaps = [];
+  const missing = (Number(ev.signersNeeded) || 0) - (ev.signers || []).length;
+  if (missing === 1) gaps.push('חסר מחתים אחד');
+  else if (missing > 1) gaps.push(`חסרים ${missing} מחתימים`);
+  if (!ev.translator?.name) gaps.push('אין מתורגמן');
+  else if (translatorMatch(ev.translator.language, ev.nationality) === 'mismatch') {
+    gaps.push(`המתורגמן דובר ${ev.translator.language} ולא את שפת ${String(ev.nationality).trim()}`);
+  }
+  if (!ev.agentUid) gaps.push(`אין מנהל ${signLabel(ev.domain)}`);
+  if (!ev.workerCount) gaps.push('לא ידוע כמה עובדים');
+  if (ev.date < today && ev.status === 'scheduled') gaps.push('עבר התאריך ולא דווח סיום');
+  return gaps;
+}
+
+function addDays(iso, n) {
+  return new Date(Date.parse(iso + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+}
+
+// מה שמסך הכיסוי עוסק בו: שבועיים קדימה, ועבר שלא נסגר
+export function coverageWindow(events, today) {
+  const horizon = addDays(today, 14);
+  return events
+    .filter((e) => e.status !== 'cancelled' && e.date <= horizon && (e.date >= today || e.status === 'scheduled'))
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''));
+}
+
+// ---------- ניקוד תאגיד (האפיון §7.2–7.4) ----------
+// מכל האירועים, פעם אחת לכל ציור. רק מי שכבר הפיק חשבונות מדורג:
+// היעדר תפוקה הוא היעדר נתונים, לא מקום אחרון.
+export function scoreboard(events) {
+  const byId = {};
+  for (const e of events) {
+    if (e.status === 'cancelled' || !e.companyId) continue;
+    const s = byId[e.companyId] ??= { planned: 0, expected: 0, done: 0, arrived: 0, accounts: 0, lastLanding: '' };
+    s.planned++;
+    s.expected += Number(e.workerCount) || 0;
+    if (e.date > s.lastLanding) s.lastLanding = e.date;
+    if (e.status === 'completed') {
+      s.done++;
+      s.arrived += Number(e.arrived) || 0;
+      s.accounts += Number(e.signedTotal) || 0;
+    }
+  }
+  const ranked = Object.keys(byId).filter((id) => byId[id].accounts > 0)
+    .sort((a, b) => byId[b].accounts - byId[a].accounts);
+  ranked.forEach((id, i) => { byId[id].rank = i + 1; });
+  return { byId, rankedCount: ranked.length };
+}
+
+export function companyScore(board, id) {
+  const s = board.byId[id] || { planned: 0, expected: 0, done: 0, arrived: 0, accounts: 0, lastLanding: '' };
+  return { ...s, rank: s.rank || null, of: board.rankedCount, rate: s.arrived ? Math.round((s.accounts / s.arrived) * 100) : null };
+}
+
+export const VALUE_TIERS = { high: 'תפוקה גבוהה', mid: 'תפוקה בינונית', low: 'תפוקה נמוכה', none: 'טרם הפיק' };
+export function valueTier(sc) {
+  if (!sc.accounts) return 'none';
+  if (sc.rank <= Math.ceil(sc.of * 0.2)) return 'high';
+  if (sc.rank <= Math.ceil(sc.of * 0.6)) return 'mid';
+  return 'low';
+}
+
+// משפט אחד על מה שהמספרים אומרים. "צמרת" = מקום ≤ max(10, 15%) — במחלקה קטנה לא רק הראשון חזק
+export function scoreVerdict(sc, domain) {
+  const one = signLabel(domain), many = signPlural(domain);
+  if (!sc.planned) return { tone: 'none', text: `עדיין לא הייתה ${one}. אין נתוני תפוקה.` };
+  if (!sc.done) {
+    return { tone: 'none', text: sc.planned === 1 ? `${one} אחת נקבעה ולא נסגרה בדיווח.` : `${sc.planned} ${many} נקבעו, אף אחת לא נסגרה בדיווח.` };
+  }
+  const strong = sc.rank && sc.rank <= Math.max(10, Math.ceil(sc.of * 0.15));
+  const weakRate = sc.rate !== null && sc.rate < 60;
+  if (strong && !weakRate) return { tone: 'ok', text: 'מהתאגידים החזקים שלכם.' };
+  if (sc.done === 1 && weakRate) return { tone: 'warn', text: `${one} אחת ויחס החתמה חלש. שווה לבדוק למה.` };
+  if (weakRate) return { tone: 'warn', text: 'יחס החתמה מתחת ל-60%.' };
+  if (sc.done === 1) return { tone: 'warn', text: `${one} אחת בלבד עד כה.` };
+  return { tone: 'ok', text: `${sc.done} ${many} שנסגרו בדיווח.` };
+}
+
+// ---------- טפסי נחיתה ----------
+const isCount = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
+
+export function validateEvent(f, today, isNew = true) {
+  if (!f.companyId) return 'בחרו תאגיד';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || '')) return 'תאריך לא תקין';
+  if (isNew && f.date < today) return 'אי אפשר לפתוח נחיתה בתאריך שעבר';
+  if (f.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(f.time)) return 'שעה לא תקינה';
+  if (!isCount(f.workerCount, 500)) return 'מספר עובדים: מספר שלם בין 0 ל-500';
+  if (!isCount(f.signersNeeded, 100)) return 'מספר מחתימים לא תקין';
+  if ((f.signers || []).length > f.signersNeeded) return `שובצו ${f.signers.length} מחתימים, ונדרשים רק ${f.signersNeeded}`;
+  for (const [k, max] of [['nationality', 40], ['flightNumber', 20], ['contactPerson', 80], ['notes', 2000]]) {
+    if ((f[k] || '').length > max) return 'אחד השדות ארוך מדי';
+  }
+  return '';
+}
+
+export function validateClose(f) {
+  if (!isCount(f.arrived, 1000)) return 'כמה הגיעו: מספר שלם';
+  if (f.signerResults.some((r) => !isCount(r.signed, 1000))) return 'מספר החתמות לכל מחתים: מספר שלם';
+  const total = f.signerResults.reduce((s, r) => s + r.signed, 0);
+  if (total > f.arrived) return `סך ההחתמות (${total}) גדול ממספר העובדים שהגיעו (${f.arrived})`;
+  if ((f.landingNotes || '').length > 2000) return 'ההערות ארוכות מדי';
+  return '';
+}
