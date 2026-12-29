@@ -3,7 +3,7 @@
 // ועם רשומת יומן. החוקים בודקים שהשלב בפגישה ובתאגיד זהה.
 import { collection, query, where, getDocs, doc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { esc, stageLabel, manualStages, validateMeeting, todayIso, OUTCOMES, ACTIVE_STAGES } from './core.js';
-import { db } from './firebase.js';
+import { db, commit } from './firebase.js';
 
 // התיחום למחלקה חייב להופיע בשאילתה — החוקים דורשים אותו
 export async function loadMeetings(c) {
@@ -112,12 +112,13 @@ async function save(form, c, me, today, done) {
     at: serverTimestamp(), by: me.uid, byName: me.name || '',
     action: 'meeting.create', target: c.id, targetName: c.name, changes,
   });
+  let queued;
   try {
-    await batch.commit();
+    queued = await commit(batch);
   } catch (e) {
     button.disabled = false;
     msg.textContent = e.code === 'permission-denied' ? 'אין הרשאה לתעד פגישה בתאגיד הזה' : 'השמירה נכשלה. נסו שוב';
     return;
   }
-  done(true);
+  done(true, queued);
 }

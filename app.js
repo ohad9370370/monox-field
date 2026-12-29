@@ -1,13 +1,23 @@
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import { onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import { doc, getDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { esc, USER_PROFILES, authErrorText, can } from './core.js';
-import { auth, db } from './firebase.js';
+import { auth, db, wipeAndSignOut } from './firebase.js';
 import { renderUsers } from './users.js';
 import { showCompanies, hideCompanies, stopCompanies } from './companies.js';
 import { downloadBackup } from './backup.js';
 
 const root = document.getElementById('app');
 const TITLE = '<h1>מונוקס — ניהול שטח</h1>';
+
+// התקנה למסך הבית ופתיחה בלי קליטה. רק קוד במטמון הזה — הנתונים במטמון של Firestore
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+function syncOnline() {
+  const el = document.getElementById('offline');
+  if (el) el.hidden = navigator.onLine;
+}
+addEventListener('online', syncOnline);
+addEventListener('offline', syncOnline);
 
 onAuthStateChanged(auth, async (fbUser) => {
   stopCompanies();
@@ -81,14 +91,20 @@ function renderHome(user) {
         <span class="muted">· ${esc(profile ? profile.label : '')}</span>
       </div>
       <div class="bar">
+        ${can('viewSchedule', user) ? '<button type="button" class="secondary" id="today">היום שלי</button>' : ''}
+        <button type="button" class="secondary" id="companies">תאגידים</button>
         ${can('manageUsers', user) ? '<button type="button" class="secondary" id="users">ניהול משתמשים</button><button type="button" class="secondary" id="backup">גיבוי</button>' : ''}
         ${logoutButton()}
       </div>
     </header>
+    <p id="offline" class="offline" role="status" hidden>אין קליטה. אפשר להמשיך לעבוד — מה שתשמרו יישלח כשהקליטה תחזור.</p>
     <div id="view"></div>`;
   bindLogout();
+  syncOnline();
   const view = document.getElementById('view');
-  showCompanies(view, user);
+  showCompanies(view, user, can('viewSchedule', user) ? 'today' : 'list');
+  document.getElementById('today')?.addEventListener('click', () => showCompanies(view, user, 'today'));
+  document.getElementById('companies').addEventListener('click', () => showCompanies(view, user, 'list'));
   document.getElementById('users')?.addEventListener('click', () => {
     hideCompanies();
     renderUsers(view, user, () => showCompanies(view, user));
@@ -115,5 +131,5 @@ function logoutButton() {
 }
 
 function bindLogout() {
-  document.getElementById('logout').addEventListener('click', () => signOut(auth));
+  document.getElementById('logout').addEventListener('click', wipeAndSignOut);
 }

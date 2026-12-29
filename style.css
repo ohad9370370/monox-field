@@ -140,3 +140,17 @@ code { font-size: 0.9em; word-break: break-all; }
 .flag-stuck, .flag-overdue { color: var(--error); }
 .flag-attention { color: #8a5300; }
 .flag-frozen { color: var(--muted); }
+
+/* היום שלי */
+.week { gap: 0.35rem; margin-block-end: 1rem; }
+.week strong { font-size: 1.35rem; }
+.week progress { inline-size: 100%; block-size: 14px; accent-color: var(--accent); }
+.row > button { flex: none; }
+main h2 { font-size: 1.1rem; margin-block: 1.5rem 0.6rem; }
+
+/* אין קליטה: פס קבוע בראש, לא נעלם בגלילה */
+.offline {
+  position: sticky; inset-block-start: 0; z-index: 1;
+  background: #fff4d6; color: #5c3d00; border: 1px solid #e0b84d;
+  border-radius: 8px; padding: 0.6rem 0.9rem; margin-block: 0 1rem;
+}

@@ -6,12 +6,15 @@ import {
   esc, can, DOMAINS, SECTORS, sectorsOf, fitSector, stageLabel, telHref, waHref,
   searchCompanies, canEditCompany, canClaimCompany, validateCompanyForm, diffFields,
   companyFlag, FLAGS, HEALTH, manualStages, todayIso, ACTIVE_STAGES,
+  USER_PROFILES, WEEKLY_MEETING_TARGET, meetingsInWeek, byUrgency,
 } from './core.js';
-import { db } from './firebase.js';
+import { db, commit } from './firebase.js';
 import { loadMeetings, meetingsHtml, drawMeetingForm } from './meetings.js';
 
 const EDITABLE = ['name', 'sector', 'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
   'stage', 'health', 'nextAction'];
+const QUEUED = 'נשמר במכשיר. יישלח לשרת כשתחזור הקליטה.';
+const MY_CAP = 12; // רשימה ארוכה בטלפון היא גלילה אינסופית. הדחופים כבר בראש
 let meetings = { id: null, list: null }; // הפגישות של הכרטיס הפתוח
 
 let ctx = null;      // { root, me }
@@ -19,20 +22,25 @@ let all = [];        // תאגידים שלא נמחקו, בתחום המחלק�
 let loaded = false;
 let loadError = '';
 let unsub = null;
-let view = { name: 'list', q: '', id: null };
+let mine = null;     // הפגישות שאני מוביל (לטבעת השבועית); 'error' אם הטעינה נכשלה
+let unsubMine = null;
+let home = 'list';   // 'today' | 'list' — לאן "חזרה" מחזירה
+let view = { name: 'list', q: '', id: null, all: false, poolQ: '' };
 
-export function showCompanies(root, me) {
+export function showCompanies(root, me, tab = home) {
   ctx = { root, me };
+  home = tab;
   if (!unsub) subscribe();
-  view = { name: 'list', q: view.q, id: null };
+  view = { ...view, name: home, id: null };
   draw();
 }
 
 export function hideCompanies() { ctx = null; }
 
 export function stopCompanies() {
-  unsub?.();
-  unsub = null; ctx = null; all = []; loaded = false; view = { name: 'list', q: '', id: null };
+  unsub?.(); unsubMine?.();
+  unsub = null; unsubMine = null; mine = null; ctx = null; all = []; loaded = false;
+  view = { name: 'list', q: '', id: null, all: false, poolQ: '' };
 }
 
 function subscribe() {
@@ -44,12 +52,22 @@ function subscribe() {
       .filter((c) => !c.deletedAt)
       .sort((a, b) => a.name.localeCompare(b.name, 'he'));
     loaded = true; loadError = '';
-    // טופס פתוח לא מצויר מחדש — אחרת מה שהמשתמש מקליד נמחק
-    if (ctx && view.name !== 'form' && view.name !== 'meeting') draw();
+    redraw();
   }, (err) => {
     loadError = err.code || err.message;
     if (ctx) draw();
   });
+  // ponytail: כל הפגישות שלי, מסונן לשבוע בלקוח. כשיהיו מאות — סינון תאריך בשאילתה + אינדקס מורכב
+  const qm = query(collection(db, 'meetings'), where('leadAgentUid', '==', ctx.me.uid), where('domain', 'in', domains));
+  unsubMine = onSnapshot(qm, (snap) => {
+    mine = snap.docs.map((d) => d.data());
+    if (view.name === 'today') redraw();
+  }, () => { mine = 'error'; if (view.name === 'today') redraw(); });
+}
+
+// טופס פתוח לא מצויר מחדש — אחרת מה שהמשתמש מקליד נמחק
+function redraw() {
+  if (ctx && view.name !== 'form' && view.name !== 'meeting') draw();
 }
 
 function draw() {
@@ -57,9 +75,94 @@ function draw() {
   if (view.name === 'card') {
     const c = all.find((x) => x.id === view.id);
     if (c) return drawCard(c);
-    view = { name: 'list', q: view.q, id: null };
+    view = { ...view, name: home, id: null };
   }
+  if (view.name === 'today') return drawToday();
   drawList();
+}
+
+// ---------- היום שלי (האפיון §9.1) ----------
+// OX Agent: [javascript-xss-prevention] כל ערך מהנתונים עובר esc() לפני innerHTML
+
+function drawToday() {
+  const { root, me } = ctx;
+  root.onclick = onClick;
+  root.oninput = onInput;
+  if (!(me.domains || []).length) {
+    root.innerHTML = '<p role="alert">לא שויכת לאף מחלקה, ולכן אין תאגידים להציג. פנו למנהל.</p>';
+    return;
+  }
+  if (loadError) { root.innerHTML = `<p role="alert">טעינת התאגידים נכשלה (${esc(loadError)}). בדקו חיבור ורעננו.</p>`; return; }
+  if (!loaded) { root.innerHTML = '<p class="muted" role="status">טוען…</p>'; return; }
+  const today = todayIso();
+  const my = byUrgency(all.filter((c) => c.agentUid === me.uid), today);
+  const due = my.filter((c) => c.nextAction?.date === today);
+  const shown = view.all ? my : my.slice(0, MY_CAP);
+  const naLine = (c) => (c.nextAction?.what ? `${esc(c.nextAction.what)} · <span dir="ltr">${esc(c.nextAction.date)}</span>` : 'אין פעולה הבאה');
+  root.innerHTML = `
+    ${weekHtml(me, today)}
+    <h2>להיום</h2>
+    ${due.length ? `<ul class="list">${due.map((c) => companyRow(c, today, esc(c.nextAction.what))).join('')}</ul>`
+      : '<p class="muted">אין פעולות שנקבעו להיום.</p>'}
+    <h2>התאגידים שלי (${esc(my.length)})</h2>
+    ${my.length ? `<ul class="list">${shown.map((c) => companyRow(c, today, naLine(c))).join('')}</ul>`
+      : '<p class="muted">אין לך עדיין תאגידים. אפשר לקחת בעלות מהרשימה למטה, או ממסך התאגידים.</p>'}
+    ${my.length > MY_CAP ? `<button type="button" class="secondary" data-act="toggleall">${view.all ? `רק ${esc(MY_CAP)} הדחופים` : `כל ${esc(my.length)} התאגידים`}</button>` : ''}
+    ${can('claimCompanies', me) ? `
+      <h2>תאגידים לא משויכים</h2>
+      <p class="muted">כשמתחילים לעבוד מול תאגיד — לוקחים עליו בעלות.</p>
+      <input type="search" id="poolq" placeholder="חיפוש בתאגידים הפנויים…" aria-label="חיפוש בתאגידים הלא משויכים" value="${esc(view.poolQ)}">
+      <p id="poolcount" class="muted" role="status"></p>
+      <ul class="list" id="pool"></ul>` : ''}`;
+  drawPool();
+}
+
+function weekHtml(me, today) {
+  if (mine === null) return '<p class="muted" role="status">טוען פגישות…</p>';
+  if (mine === 'error') return '<p role="alert">טעינת הפגישות שלי נכשלה.</p>';
+  const done = meetingsInWeek(mine, me.uid, today);
+  // מנהל אינו נמדד בארבע פגישות — רואה פעילות, בלי יעד
+  if (USER_PROFILES[me.profile]?.role !== 'field') {
+    return `<div class="card week"><span class="muted">הפעילות שלי השבוע</span><strong>${esc(done)} פגישות</strong></div>`;
+  }
+  const t = WEEKLY_MEETING_TARGET;
+  const note = done >= t ? '<span class="ok">היעד הושג. ארבע הן רצפה — כל פגישה נוספת נספרת.</span>'
+    : `<span class="flag-attention">חסרות ${esc(t - done)} פגישות ליעד.</span>`;
+  return `<div class="card week">
+    <span class="muted">פגישות השבוע</span>
+    <strong>${esc(done)} מתוך ${esc(t)}</strong>
+    <progress max="${esc(t)}" value="${esc(Math.min(done, t))}" aria-label="פגישות השבוע מול היעד"></progress>
+    ${note}
+  </div>`;
+}
+
+// מצויר בנפרד מהמסך כדי שהקלדה בחיפוש לא תאבד את הפוקוס
+function drawPool() {
+  const ul = document.getElementById('pool');
+  if (!ul) return;
+  const found = searchCompanies(all.filter((c) => !c.agentUid), view.poolQ);
+  document.getElementById('poolcount').textContent = `${found.length} תאגידים פנויים`;
+  ul.innerHTML = found.slice(0, 50).map((c) => `
+    <li class="card row">
+      <span><strong>${esc(c.name)}</strong> <span class="muted">· ${esc(stageLabel(c.stage, c.domain))}</span></span>
+      ${canClaimCompany(c, ctx.me) ? `<button type="button" data-act="claim" data-id="${esc(c.id)}">לקחת בעלות</button>` : ''}
+    </li>`).join('') + (found.length > 50 ? '<li class="muted">מוצגים 50 הראשונים. צמצמו את החיפוש.</li>' : '');
+}
+
+function onInput(e) {
+  if (e.target.id === 'poolq') { view.poolQ = e.target.value; drawPool(); }
+}
+
+// שורת תאגיד ברשימות: שם, שורה ראשונה קבועה, שורה שנייה לפי ההקשר
+function companyRow(c, today, sub) {
+  return `
+    <li>
+      <button type="button" class="card rowbtn" data-act="open" data-id="${esc(c.id)}">
+        <strong>${esc(c.name)}</strong>
+        <span class="muted">${esc(SECTORS[c.sector]?.label || '')} · ${esc(stageLabel(c.stage, c.domain))}${flagText(c, today)}</span>
+        <span class="muted">${sub}</span>
+      </button>
+    </li>`;
 }
 
 // ---------- רשימה ----------
@@ -92,14 +195,8 @@ function drawResults() {
   const found = searchCompanies(all, view.q);
   const today = todayIso();
   count.textContent = view.q ? `${found.length} מתוך ${all.length} תאגידים` : `${all.length} תאגידים`;
-  ul.innerHTML = found.slice(0, 200).map((c) => `
-    <li>
-      <button type="button" class="card rowbtn" data-act="open" data-id="${esc(c.id)}">
-        <strong>${esc(c.name)}</strong>
-        <span class="muted">${esc(SECTORS[c.sector]?.label || '')} · ${esc(stageLabel(c.stage, c.domain))}${flagText(c, today)}</span>
-        <span class="muted">${esc(c.agentName || 'לא משויך')}${c.address ? ' · ' + esc(c.address) : ''}</span>
-      </button>
-    </li>`).join('') + (found.length > 200 ? '<li class="muted">מוצגים 200 הראשונים. צמצמו את החיפוש.</li>' : '');
+  ul.innerHTML = found.slice(0, 200)
+    .map((c) => companyRow(c, today, esc(c.agentName || 'לא משויך') + (c.address ? ' · ' + esc(c.address) : ''))).join('') + (found.length > 200 ? '<li class="muted">מוצגים 200 הראשונים. צמצמו את החיפוש.</li>' : '');
 }
 
 // "תקין" לא מוצג — רק מה שדורש תשומת לב
@@ -142,7 +239,7 @@ function drawCard(c) {
     });
   }
   root.innerHTML = `
-    <div class="bar"><button type="button" class="secondary" data-act="list">חזרה לרשימה</button></div>
+    <div class="bar"><button type="button" class="secondary" data-act="list">חזרה</button></div>
     <article class="card">
       <h1>${esc(c.name)}</h1>
       <p class="muted">${esc(DOMAINS[c.domain]?.label || '')} · ${esc(SECTORS[c.sector]?.label || '')}</p>
@@ -194,7 +291,7 @@ function drawForm(c) {
   const isNew = !c;
   const domains = me.domains || [];
   if (isNew) c = { domain: domains[0], sector: sectorsOf(domains[0])[0], contacts: [], emails: {} };
-  view = { name: 'form', q: view.q, id: isNew ? null : c.id };
+  view = { ...view, name: 'form', id: isNew ? null : c.id };
   root.onclick = onClick;
   const emails = c.emails || {};
   root.innerHTML = `
@@ -283,7 +380,7 @@ async function save(form, c) {
   button.disabled = true;
   const batch = writeBatch(db);
   const stamp = { updatedAt: serverTimestamp(), updatedBy: me.uid };
-  let id;
+  let id, queued;
   try {
     if (!c) {
       const ref = doc(collection(db, 'companies'));
@@ -301,19 +398,20 @@ async function save(form, c) {
       id = c.id;
       // ברירות המחדל של שדות שנוספו בשלב 3 — אחרת כל עריכה ראשונה נרשמת כשינוי שלהם
       const changes = diffFields({ ...c, health: c.health || 'ok', nextAction: c.nextAction || null }, f, EDITABLE);
-      if (!Object.keys(changes).length) { view = { name: 'card', q: view.q, id }; draw(); return; }
+      if (!Object.keys(changes).length) { view = { ...view, name: 'card', id }; draw(); return; }
       const update = Object.fromEntries(EDITABLE.map((k) => [k, f[k]]));
       batch.update(doc(db, 'companies', id), { ...update, ...stamp });
       audit(batch, 'company.update', { id, name: f.name }, changes);
     }
-    await batch.commit();
+    queued = await commit(batch);
   } catch (e) {
     button.disabled = false;
     msg.textContent = e.code === 'permission-denied' ? 'אין הרשאה לשמור את התאגיד הזה' : 'השמירה נכשלה. נסו שוב';
     return;
   }
-  view = { name: 'card', q: view.q, id };
+  view = { ...view, name: 'card', id };
   draw();
+  if (queued) notify(QUEUED);
 }
 
 // ---------- פעולות מהכרטיס ----------
@@ -325,11 +423,18 @@ async function quickUpdate(c, fields, action, changes) {
   batch.update(doc(db, 'companies', c.id), { ...fields, updatedAt: serverTimestamp(), updatedBy: me.uid });
   audit(batch, action, c, changes);
   try {
-    await batch.commit();
+    if (await commit(batch)) notify(QUEUED);
   } catch (e) {
-    const m = document.getElementById('msg');
-    if (m) m.textContent = e.code === 'permission-denied' ? 'אין הרשאה לפעולה הזו' : 'הפעולה נכשלה. נסו שוב';
+    notify(e.code === 'permission-denied' ? 'אין הרשאה לפעולה הזו' : 'הפעולה נכשלה. נסו שוב', true);
   }
+}
+
+// הודעה בשורת ההודעות של המסך הפתוח (בכרטיס). ברשימות אין שורה כזו — שם התראה
+function notify(text, error = false) {
+  const m = document.getElementById('msg');
+  if (!m) { alert(text); return; }
+  m.textContent = text;
+  m.classList.toggle('ok', !error);
 }
 
 function onClick(e) {
@@ -337,22 +442,24 @@ function onClick(e) {
   if (!b || !ctx) return;
   const { me } = ctx;
   const act = b.dataset.act;
-  const current = () => all.find((x) => x.id === view.id);
-  if (act === 'open') { view = { name: 'card', q: view.q, id: b.dataset.id }; draw(); window.scrollTo(0, 0); }
-  if (act === 'list') { view = { name: 'list', q: view.q, id: null }; draw(); }
+  const current = () => all.find((x) => x.id === (b.dataset.id || view.id));
+  if (act === 'open') { view = { ...view, name: 'card', id: b.dataset.id }; draw(); window.scrollTo(0, 0); }
+  if (act === 'list') { view = { ...view, name: home, id: null }; draw(); }
+  if (act === 'toggleall') { view.all = !view.all; draw(); }
   if (act === 'new') drawForm(null);
   if (act === 'edit') { const c = current(); if (c) drawForm(c); }
   if (act === 'meeting') {
     const c = current();
     if (!c) return;
-    view = { name: 'meeting', q: view.q, id: c.id };
-    drawMeetingForm(ctx.root, c, me, (saved) => {
+    view = { ...view, name: 'meeting', id: c.id };
+    drawMeetingForm(ctx.root, c, me, (saved, queued) => {
       if (saved) meetings = { id: null, list: null }; // טעינה מחדש של הרשימה
-      view = { name: 'card', q: view.q, id: c.id };
+      view = { ...view, name: 'card', id: c.id };
       draw();
+      if (queued) notify(QUEUED);
     });
   }
-  if (act === 'cancel') { view = { name: view.id ? 'card' : 'list', q: view.q, id: view.id }; draw(); }
+  if (act === 'cancel') { view = { ...view, name: view.id ? 'card' : home }; draw(); }
   if (act === 'addcontact') document.getElementById('contacts').insertAdjacentHTML('beforeend', contactRow());
   if (act === 'rmcontact') b.closest('fieldset.contact').remove();
   if (act === 'claim') {

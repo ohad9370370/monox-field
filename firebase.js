@@ -1,7 +1,10 @@
 // חיבור ל-Firebase. הספרייה נטענת מ-CDN של גוגל — אין npm install.
 // הקונפיג אינו סוד: הוא נשלח לכל דפדפן. גבול האבטחה הוא firestore.rules.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
-import { getFirestore } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  terminate, clearIndexedDbPersistence, waitForPendingWrites,
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { getAuth, createUserWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 
 const firebaseConfig = {
@@ -14,7 +17,10 @@ const firebaseConfig = {
 };
 
 export const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+// מטמון מקומי: האפליקציה נפתחת ועובדת גם בלי קליטה (אתר, נתב"ג), ושמירות ממתינות בתור
+export const db = initializeFirestore(app, {
+  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+});
 export const auth = getAuth(app);
 auth.languageCode = 'he'; // מייל איפוס הסיסמה בעברית
 
@@ -30,4 +36,25 @@ export async function createAuthAccount(email) {
   const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
   await signOut(secondaryAuth);
   return cred.user.uid;
+}
+
+// בלי קליטה commit() לא מסתיים עד שהשרת מאשר, אבל הכתיבה כבר במטמון המקומי ומוצגת.
+// אחרי 5 שניות ממשיכים (מחזיר true = "בתור"), והיא נשלחת לבד כשהקליטה חוזרת.
+// דחייה שמגיעה אחר כך (למשל מהחוקים) מוצגת בהתראה, כי המסך כבר הראה הצלחה.
+export async function commit(batch) {
+  const p = batch.commit();
+  const queued = await Promise.race([p.then(() => false), new Promise((r) => setTimeout(r, 5000, true))]);
+  if (queued) p.catch((e) => alert(`שמירה שהמתינה לקליטה נדחתה (${e.code || e.message}). רעננו את הדף ובדקו.`));
+  return queued;
+}
+
+// יציאה מוחקת את הנתונים מהמכשיר (פרטיות: טלפונים וכתובות של תאגידים).
+// אם יש שמירות שעוד לא הגיעו לשרת — שואלים קודם, כי היציאה תמחק אותן.
+export async function wipeAndSignOut() {
+  const sent = await Promise.race([waitForPendingWrites(db).then(() => true), new Promise((r) => setTimeout(r, 3000, false))]);
+  if (!sent && !confirm('יש שמירות שעוד לא נשלחו לשרת (אין קליטה). יציאה עכשיו תמחק אותן. לצאת בכל זאת?')) return;
+  await signOut(auth);
+  await terminate(db);
+  await clearIndexedDbPersistence(db).catch(() => {}); // לשונית אחרת פתוחה — המחיקה תיכשל; ההתנתקות כבר בוצעה
+  location.reload();
 }

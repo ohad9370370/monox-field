@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { esc, PERMISSIONS, USER_PROFILES, defaultPermsFor, permsForProfile, can, authErrorText, validateUserForm, diffUser } from './core.js';
+import { weekRange, meetingsInWeek, byUrgency } from './core.js';
 
 const okForm = { name: 'עידו', email: 'ido@example.com', profile: 'field', domains: ['building'], perms: permsForProfile('field') };
 
@@ -256,4 +257,37 @@ test('validateCompanyForm: שלב ופעולה הבאה נבדקים רק כשה
 
 test('todayIso: תאריך מקומי בפורמט YYYY-MM-DD', () => {
   assert.equal(todayIso(new Date(2026, 0, 5, 23, 30)), '2026-01-05');
+});
+
+test('weekRange: שבוע ישראלי, ראשון עד שבת', () => {
+  assert.deepEqual(weekRange('2026-12-29'), { start: '2026-12-27', end: '2027-01-02' }); // שלישי
+  assert.deepEqual(weekRange('2026-12-27'), { start: '2026-12-27', end: '2027-01-02' }); // ראשון
+  assert.deepEqual(weekRange('2027-01-02'), { start: '2026-12-27', end: '2027-01-02' }); // שבת
+});
+
+test('meetingsInWeek: רק פגישות שהוא מוביל, רק השבוע', () => {
+  const list = [
+    { leadAgentUid: 'a', date: '2026-12-27' },
+    { leadAgentUid: 'a', date: '2027-01-02' },
+    { leadAgentUid: 'a', date: '2026-12-26' }, // שבוע קודם
+    { leadAgentUid: 'b', date: '2026-12-28' },
+  ];
+  assert.equal(meetingsInWeek(list, 'a', '2026-12-29'), 2);
+  assert.equal(meetingsInWeek([], 'a', '2026-12-29'), 0);
+});
+
+test('byUrgency: באיחור ותקוע בראש, אחריהם לפי תאריך הפעולה הבאה', () => {
+  const T = '2026-12-29';
+  const list = [
+    { name: 'מוקפא', stage: 3, health: 'frozen' },
+    { name: 'תקין בלי תאריך', stage: 1 },
+    { name: 'תקין מחר', stage: 3, nextAction: { what: 'x', date: '2026-12-30' } },
+    { name: 'תקין היום', stage: 3, nextAction: { what: 'x', date: T } },
+    { name: 'תקוע', stage: 4 },
+    { name: 'באיחור', stage: 2, nextAction: { what: 'x', date: '2026-12-01' } },
+    { name: 'דורש טיפול', stage: 7, health: 'attention' },
+  ];
+  assert.deepEqual(byUrgency(list, T).map((c) => c.name),
+    ['באיחור', 'תקוע', 'דורש טיפול', 'תקין היום', 'תקין מחר', 'תקין בלי תאריך', 'מוקפא']);
+  assert.equal(list[0].name, 'מוקפא'); // לא משנה את המערך המקורי
 });

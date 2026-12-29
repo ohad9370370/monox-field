@@ -375,3 +375,28 @@ export function authErrorText(code) {
       return 'משהו השתבש. נסו שוב';
   }
 }
+
+// ---------- היום שלי (האפיון §9.1) ----------
+export const WEEKLY_MEETING_TARGET = 4; // רצפה, לא תקרה. זהה בכל המחלקות היום
+
+// שבוע עבודה ישראלי: ראשון עד שבת. חישוב ב-UTC בצהריים — בלי הפתעות שעון קיץ
+export function weekRange(today) {
+  const d = new Date(today + 'T12:00:00Z');
+  const day = (n) => new Date(d.getTime() + n * 86400000).toISOString().slice(0, 10);
+  return { start: day(-d.getUTCDay()), end: day(6 - d.getUTCDay()) };
+}
+
+// פגישה נספרת למי שמוביל את התאגיד, גם כשמישהו אחר תיעד אותה
+export function meetingsInWeek(list, uid, today) {
+  const { start, end } = weekRange(today);
+  return list.filter((m) => m.leadAgentUid === uid && m.date >= start && m.date <= end).length;
+}
+
+// מה שלא מטופל עולה לראש. בתוך אותו מצב — לפי תאריך הפעולה הבאה, בלי תאריך בסוף
+const URGENCY = { overdue: 0, stuck: 1, attention: 2, ok: 3, frozen: 4 };
+export function byUrgency(list, today) {
+  return list
+    .map((c) => ({ c, f: URGENCY[companyFlag(c, today)], d: c.nextAction?.date || '9999' }))
+    .sort((a, b) => a.f - b.f || a.d.localeCompare(b.d) || a.c.name.localeCompare(b.c.name, 'he'))
+    .map((x) => x.c);
+}
