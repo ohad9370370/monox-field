@@ -614,3 +614,47 @@ test('cityClusters: לפחות 2, בלי רדומים, רק שלי', () => {
   ], 'a');
   assert.deepEqual(cl.map((c) => [c.city, c.companies.length]), [['חולון', 2]]);
 });
+
+// ---------- שלב 7ב: שפות ----------
+import { translateText } from './i18n.js';
+
+test('translateText: מדויק, תבנית, ושמירת רווחים', () => {
+  const dict = {
+    'תאגידים': { en: 'Companies', th: 'บริษัท' },
+    'חסרים {0} מחתימים': { en: '{0} signers missing' },
+    'המתורגמן דובר {0} ולא את שפת {1}': { en: 'The translator speaks {0}, not the language of {1}' },
+    'רוסית': { en: 'Russian' },
+  };
+  const tpl = Object.keys(dict).filter((k) => k.includes('{0}')).map((k) => ({
+    key: k, order: [...k.matchAll(/\{(\d)\}/g)].map((m) => Number(m[1])),
+    re: new RegExp('^' + k.split(/\{\d\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+?)') + '$', 's'),
+  }));
+  assert.equal(translateText('  תאגידים ', 'en', dict, tpl), '  Companies ');
+  assert.equal(translateText('תאגידים', 'th', dict, tpl), 'บริษัท');
+  assert.equal(translateText('חסרים 3 מחתימים', 'en', dict, tpl), '3 signers missing');
+  // ערך שהוצב ויש לו תרגום — מתורגם; שם מהנתונים — נשאר
+  assert.equal(translateText('המתורגמן דובר רוסית ולא את שפת הודו', 'en', dict, tpl), 'The translator speaks Russian, not the language of הודו');
+  assert.equal(translateText('תאגידים', 'he', dict, tpl), null);           // עברית — אין מה לעשות
+  assert.equal(translateText('Companies', 'en', dict, tpl), null);          // אין עברית
+  assert.equal(translateText('לא במילון', 'en', dict, tpl), null);          // חוסר תרגום → נשאר בעברית
+  assert.equal(translateText('חסרים 3 מחתימים', 'th', dict, tpl), null);    // אין תאית לתבנית
+});
+
+test('המילון: כל ערך מחרוזת, אותם {n} כמו במפתח', async () => {
+  const { DICT } = await import('./i18n-dict.js');
+  for (const [k, v] of Object.entries(DICT)) {
+    const want = (k.match(/\{\d\}/g) || []).sort().join();
+    for (const lang of ['en', 'th']) {
+      assert.equal(typeof v[lang], 'string', `${k} חסר ${lang}`);
+      assert.equal((v[lang].match(/\{\d\}/g) || []).sort().join(), want, `${k} → ${lang}: מצייני מקום לא תואמים`);
+    }
+  }
+});
+
+test('§12.5: ערך זדוני במילון נשאר טקסט — i18n.js לא כותב HTML', async () => {
+  const evil = { 'תאגידים': { en: '<img src=x onerror=alert(1)>' } };
+  assert.equal(translateText('תאגידים', 'en', evil, []), '<img src=x onerror=alert(1)>'); // מחרוזת, לא תגית
+  const src = (await import('node:fs')).readFileSync(new URL('./i18n.js', import.meta.url), 'utf8');
+  // הערך נכנס רק דרך nodeValue / setAttribute / textContent
+  assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+});

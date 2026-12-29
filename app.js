@@ -5,6 +5,9 @@ import { auth, db, wipeAndSignOut } from './firebase.js';
 import { renderUsers } from './users.js';
 import { showCompanies, hideCompanies, stopCompanies } from './companies.js';
 import { downloadBackup } from './backup.js';
+import { startI18n, langPickerHtml, bindLangPicker } from './i18n.js';
+
+startI18n();
 
 const root = document.getElementById('app');
 const TITLE = '<h1>מונוקס — ניהול שטח</h1>';
@@ -49,7 +52,9 @@ function renderLogin() {
       <p id="msg" role="alert"></p>
       <button type="submit">כניסה</button>
       <button type="button" id="forgot" class="link">שכחתי סיסמה</button>
-    </form>`;
+    </form>
+    <p>${langPickerHtml()}</p>`;
+  bindLangPicker();
   const form = document.getElementById('login');
   const msg = document.getElementById('msg');
 
@@ -137,9 +142,10 @@ function renderMessage(html) {
 }
 
 function logoutButton() {
-  return '<button type="button" id="logout" class="secondary">יציאה</button>';
+  return `${langPickerHtml()}<button type="button" id="logout" class="secondary">יציאה</button>`;
 }
 
 function bindLogout() {
   document.getElementById('logout').addEventListener('click', wipeAndSignOut);
+  bindLangPicker();
 }

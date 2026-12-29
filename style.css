@@ -195,3 +195,4 @@ a.button.secondary { color: var(--accent); border: 1px solid var(--accent); }
 .route { padding-inline-start: 1.25rem; display: flex; flex-direction: column; gap: 0.5rem; }
 .route p { margin: 0.15rem 0 0; }
 .cluster { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+#lang { min-block-size: 48px; font: inherit; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); background: transparent; padding-inline: 0.5rem; }

@@ -76,7 +76,7 @@ function resultHtml(r) {
     </div>
     ${r.totalMin > 510 ? '<p class="flag-attention">היום יוצא ארוך מ-8:30 שעות. שקלו להוריד עצירה.</p>' : ''}
     <ol class="route">
-      <li><span class="muted">יציאה</span> <strong>${esc(r.from.city)}</strong></li>
+      <li><span class="muted">נקודת מוצא</span> <strong>${esc(r.from.city)}</strong></li>
       ${r.stops.map((s) => `<li><span class="muted">${esc(s.legMin)} דק׳</span> <strong>${esc(s.city)}</strong> (${esc(s.companies.length)})
         ${s.companies.map((c) => `<p>${esc(c.name)}${c.address ? ` · <span class="muted">${esc(c.address)}</span>` : ''}${c.phone ? ` · <a href="tel:${esc(tel(c.phone))}" dir="ltr">${esc(c.phone)}</a>` : ''}</p>`).join('')}</li>`).join('')}
       <li><span class="muted">${esc(r.backMin)} דק׳</span> <strong>${esc(r.to.city)}</strong></li>
