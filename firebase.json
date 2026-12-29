@@ -1,7 +1,7 @@
 {
   "hosting": {
     "public": ".",
-    "ignore": ["firebase.json", "**/.*", "**/node_modules/**", "docs/**", "*.md", "*.test.js", "firestore.rules", "serve.mjs", "import.*", "Thumbs.db", "desktop.ini"],
+    "ignore": ["firebase.json", "**/.*", "**/.*/**", "**/node_modules/**", "docs/**", "*.md", "*.test.js", "firestore.rules", "serve.mjs", "import.*", "Thumbs.db", "desktop.ini"],
     "headers": [
       { "source": "**/*.@(html|js|css|json)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
     ]
