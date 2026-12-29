@@ -15,8 +15,12 @@ const label = (domain) => (SIGNING[domain] || SIGNING.building).label;
 const nameOf = (list, id) => list.find((x) => x.id === id)?.name || 'לא ידוע';
 
 // שורה ברשימת הנחיתות / בכרטיס התאגיד: תאריך, תאגיד, מצב, ופערים אם יש
+// לוח הסבב, לפער "אף אחד לא משובץ לנתב"ג". null = למשתמש אין סבב (אין בנייה)
+let plan = null;
+export function setDutyPlan(p) { plan = p; }
+
 export function eventRow(ev, today, showCompany = true) {
-  const gaps = ev.status === 'cancelled' ? [] : landingGaps(ev, today);
+  const gaps = ev.status === 'cancelled' ? [] : landingGaps(ev, today, plan);
   return `
     <li>
       <button type="button" class="card rowbtn" data-act="event" data-id="${esc(ev.id)}">
@@ -29,7 +33,7 @@ export function eventRow(ev, today, showCompany = true) {
 
 export function eventCardHtml(ev, { me, signers, translators, today }) {
   const row = (l, html) => (html ? `<div class="kv"><span class="muted">${l}</span><span>${html}</span></div>` : '');
-  const gaps = ev.status === 'cancelled' ? [] : landingGaps(ev, today);
+  const gaps = ev.status === 'cancelled' ? [] : landingGaps(ev, today, plan);
   const open = ev.status === 'scheduled';
   return `
     <div class="bar"><button type="button" class="secondary" data-act="back">חזרה</button></div>

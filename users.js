@@ -22,6 +22,7 @@ async function showList(flash = '') {
     users = snap.docs
       .map((d) => ({ uid: d.id, ...d.data() }))
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'he'));
+    await syncTeam();
   } catch (e) {
     root.innerHTML = `<h1>ניהול משתמשים</h1><p role="alert">טעינת המשתמשים נכשלה (${esc(e.code || e.message)}).</p>
       <button type="button" class="secondary" data-act="back">חזרה</button>`;
@@ -171,6 +172,7 @@ async function save(form, u, isNew, isSelf) {
     // הרשומה והתיעוד נכתבים יחד, או שאף אחד מהם לא (האפיון §10.1)
     const batch = writeBatch(db);
     batch.set(doc(db, 'users', uid), record);
+    batch.set(doc(db, 'team', uid), teamOf(record));
     batch.set(doc(collection(db, 'auditLog')), {
       at: serverTimestamp(), by: me.uid, byName: me.name || '',
       action: isNew ? 'user.create' : 'user.update', target: uid, targetName: record.name, changes,
@@ -200,6 +202,22 @@ async function save(form, u, isNew, isSelf) {
   showList(flash);
 }
 
+// team/{uid}: עותק של שם, פרופיל ומחלקות, שכל אחד בפנים קורא (הסבב, היומן, בחירת מלווה).
+// משתמשים עצמם נשארים קריאים רק למנהל, בגלל המייל וההרשאות. מסונכרן בכל פתיחה של המסך —
+// כך גם משתמשים שנוצרו לפני שהיה team נכנסים אליו
+const teamOf = (u) => ({ name: u.name, profile: u.profile, domains: u.domains || [] });
+async function syncTeam() {
+  const team = new Map((await getDocs(collection(db, 'team'))).docs.map((d) => [d.id, d.data()]));
+  const batch = writeBatch(db);
+  let n = 0;
+  for (const u of users) {
+    const t = team.get(u.uid); const w = teamOf(u);
+    if (!t || t.name !== w.name || t.profile !== w.profile || String(t.domains) !== String(w.domains)) { batch.set(doc(db, 'team', u.uid), teamOf(u)); n++; }
+  }
+  for (const uid of team.keys()) if (!users.some((u) => u.uid === uid)) { batch.delete(doc(db, 'team', uid)); n++; }
+  if (n) await batch.commit();
+}
+
 async function removeAccess(u) {
   const { me } = ctx;
   if (!u || u.uid === me.uid) return;
@@ -207,6 +225,7 @@ async function removeAccess(u) {
   try {
     const batch = writeBatch(db);
     batch.delete(doc(db, 'users', u.uid));
+    batch.delete(doc(db, 'team', u.uid));
     batch.set(doc(collection(db, 'auditLog')), {
       at: serverTimestamp(), by: me.uid, byName: me.name || '',
       action: 'user.remove', target: u.uid, targetName: u.name,

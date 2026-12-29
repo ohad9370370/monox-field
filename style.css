@@ -164,3 +164,34 @@ main h2 { font-size: 1.1rem; margin-block: 1.5rem 0.6rem; }
 .stat strong { font-size: 1.2rem; }
 .help { background: #fdecea; border-radius: 8px; padding: 0.5rem 0.75rem; }
 .help p { margin: 0.25rem 0 0; }
+
+/* סבב, יומן, מסלול */
+a.button { display: inline-flex; align-items: center; min-block-size: 48px; padding-inline: 1.25rem; border-radius: 8px; font-weight: 600; text-decoration: none; }
+a.button.secondary { color: var(--accent); border: 1px solid var(--accent); }
+.chip { display: inline-block; padding: 0.1rem 0.55rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; background: #eceff1; }
+.chip.airport, select.airport { background: #fff1d6; color: #8a5300; }
+.chip.field, select.field { background: #e3eefc; color: #0b4aa8; }
+.chip.landing { background: #fff1d6; color: #8a5300; }
+.chip.action { background: #e8f5e9; color: #146c2e; }
+.chip.meeting { background: #e3eefc; color: #0b4aa8; }
+.rot-day { margin-block-end: 0.75rem; }
+.rot-day.today { border-color: var(--accent); }
+.rot-day h2 { margin: 0 0 0.5rem; font-size: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.rot-row { display: flex; align-items: center; gap: 0.75rem; padding-block: 0.25rem; }
+.rot-row > span:first-child { min-inline-size: 5rem; }
+.rot-row select { flex: 1; min-block-size: 48px; font-size: 16px; font-weight: 600; border-radius: 8px; border: 1px solid var(--border); padding-inline: 0.5rem; }
+.small { font-size: 0.85rem; margin: 0; }
+.cal-item { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.month .dow { text-align: center; font-size: 0.8rem; color: var(--muted); padding-block: 0.25rem; }
+.month .day { min-block-size: 3.25rem; padding: 0.25rem; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font-weight: 400; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 2px; }
+.month .day > span { inline-size: 100%; text-align: start; }
+.month .day.other { opacity: 0.5; }
+.month .day.today { border: 2px solid var(--accent); }
+.dot { display: inline-block; inline-size: 0.6rem; block-size: 0.6rem; border-radius: 50%; background: #999; }
+.dot.landing, .dot.airport { background: #c77700; }
+.dot.action { background: #146c2e; }
+.dot.meeting { background: #0b57d0; }
+.route { padding-inline-start: 1.25rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.route p { margin: 0.15rem 0 0; }
+.cluster { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }

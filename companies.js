@@ -9,9 +9,12 @@ import {
   companyFlag, FLAGS, HEALTH, manualStages, todayIso, ACTIVE_STAGES,
   USER_PROFILES, WEEKLY_MEETING_TARGET, meetingsInWeek, byUrgency,
   hasSigning, SIGNING, coverageWindow, landingGaps, scoreboard, companyScore, valueTier, scoreVerdict, VALUE_TIERS,
-  knownAgents, capsFor,
+  knownAgents, capsFor, addDays, cityClusters,
 } from './core.js';
-import { eventRow, eventCardHtml, drawEventForm, drawCloseForm, cancelEvent, scoreHtml } from './events.js';
+import { rotationHtml, setDuty } from './rotation.js';
+import { calendarHtml, downloadIcs } from './calendar.js';
+import { drawRoute, startRoute } from './route.js';
+import { eventRow, eventCardHtml, drawEventForm, drawCloseForm, cancelEvent, scoreHtml, setDutyPlan } from './events.js';
 import { resourcesHtml, drawResourceForm } from './resources.js';
 import { rewardsHtml, drawRewardForm, resolveReward } from './rewards.js';
 import { performanceHtml, drawSettingsForm } from './performance.js';
@@ -35,9 +38,11 @@ let unsubMine = null;
 let events = [];     // נחיתות בתחום המחלקות שיש בהן החתמה
 let signers = [];
 let translators = [];
-let unsubMore = [];  // נחיתות, מחתימים, מתורגמנים
+let unsubMore = [];  // נחיתות, מחתימים, מתורגמנים, סבב, צוות
+let plan = null;     // לוח הסבב: מזהה → שיבוץ. null למי שאין לו בנייה (אין נתב"ג)
+let team = [];       // שם, פרופיל ומחלקות של כל המשתמשים
 let home = 'list';   // 'today' | 'list' | 'landings' | 'resources' — לאן "חזרה" מחזירה
-const FORMS = ['form', 'meeting', 'eventForm', 'closeForm', 'resForm', 'rewardForm', 'settingsForm'];
+const FORMS = ['form', 'meeting', 'eventForm', 'closeForm', 'resForm', 'rewardForm', 'settingsForm', 'route'];
 let view = { name: 'list', q: '', id: null, all: false, poolQ: '' };
 
 export function showCompanies(root, me, tab = home) {
@@ -53,7 +58,7 @@ export function hideCompanies() { ctx = null; }
 export function stopCompanies() {
   unsub?.(); unsubMine?.(); unsubMore.forEach((u) => u());
   unsub = null; unsubMine = null; unsubMore = []; mine = null; ctx = null; all = []; loaded = false;
-  events = []; signers = []; translators = []; settings = {};
+  events = []; signers = []; translators = []; settings = {}; plan = null; team = []; setDutyPlan(null);
   view = { name: 'list', q: '', id: null, all: false, poolQ: '' };
 }
 
@@ -91,6 +96,19 @@ function subscribe() {
       redraw();
     }, (err) => console.warn('events', err.code)));
   }
+  unsubMore.push(onSnapshot(collection(db, 'team'), (snap) => {
+    team = snap.docs.map((d) => ({ uid: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name, 'he'));
+    redraw();
+  }, (err) => console.warn('team', err.code)));
+  // ponytail: 120 יום אחורה מספיק לרבעון הנוכחי ולחודשים האחרונים ביומן
+  if (domains.includes('building')) {
+    unsubMore.push(onSnapshot(query(collection(db, 'dayPlan'), where('date', '>=', addDays(todayIso(), -120))), (snap) => {
+      plan = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
+      setDutyPlan(plan);
+      updateGapBadge();
+      redraw();
+    }, (err) => console.warn('dayPlan', err.code)));
+  }
   for (const [name, set] of [['signers', (l) => { signers = l; }], ['translators', (l) => { translators = l; }]]) {
     unsubMore.push(onSnapshot(collection(db, name), (snap) => {
       set(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
@@ -110,7 +128,7 @@ function updateGapBadge() {
   const tab = document.getElementById('landings');
   if (!tab || !ctx || !can('viewCoverage', ctx.me)) return;
   const today = todayIso();
-  const n = coverageWindow(liveEvents(), today).filter((e) => landingGaps(e, today).length).length;
+  const n = coverageWindow(liveEvents(), today).filter((e) => landingGaps(e, today, plan).length).length;
   tab.textContent = n ? `נחיתות (${n} עם פערים)` : 'נחיתות';
 }
 
@@ -132,6 +150,11 @@ function draw() {
     view = { ...view, name: home, id: null };
   }
   updateGapBadge();
+  ctx.root.oninput = onInput;
+  ctx.root.onchange = onChange;
+  if (view.name === 'route') { window.scrollTo(0, 0); return drawRoute(ctx.root, all, ctx.me); }
+  if (view.name === 'rotation') return drawRotation();
+  if (view.name === 'calendar') return drawCalendar();
   if (view.name === 'today') return drawToday();
   if (view.name === 'landings') return drawLandings();
   if (view.name === 'resources') return drawResources();
@@ -146,7 +169,7 @@ function drawLandings() {
   root.onclick = onClick;
   const today = todayIso();
   let list = view.allEvents ? liveEvents().sort((a, b) => b.date.localeCompare(a.date)) : coverageWindow(liveEvents(), today);
-  if (view.onlyGaps) list = list.filter((e) => e.status !== 'cancelled' && landingGaps(e, today).length);
+  if (view.onlyGaps) list = list.filter((e) => e.status !== 'cancelled' && landingGaps(e, today, plan).length);
   root.innerHTML = `
     <div class="bar">
       ${can('createLandings', me) ? '<button type="button" data-act="newEvent">נחיתה חדשה</button>' : ''}
@@ -170,14 +193,63 @@ function drawPerformance() {
   const live = new Set(all.map((c) => c.id));
   const meetingsList = mine === 'error' ? [] : mine.filter((m) => live.has(m.companyId));
   const evs = liveEvents();
+  const byUid = new Map([...fieldTeam(me), ...knownAgents(all, meetingsList, evs)].map((a) => [a.uid, a]));
   root.innerHTML = performanceHtml({
     mode: view.perfMode || 'week', today: todayIso(),
-    agents: knownAgents(all, meetingsList, evs),
+    agents: [...byUid.values()].sort((a, b) => a.name.localeCompare(b.name, 'he')),
     data: { companies: all, meetings: meetingsList, events: evs, today: todayIso() },
+    plan,
     settings, domains: me.domains || [],
     pending: can('approveRewards', me) ? all.filter((c) => c.rewardRequest) : [],
     canSettings: can('approveRewards', me),
   });
+}
+
+// אנשי השטח במחלקות שלי (או במחלקה אחת), מרשימת הצוות
+function fieldTeam(me, domain) {
+  return team.filter((t) => t.profile === 'field' && (t.domains || []).some((d) => (domain ? d === domain : (me.domains || []).includes(d))))
+    .map((t) => ({ uid: t.uid, name: t.name }));
+}
+
+// איש שטח רואה ביומן רק את עצמו; שאר הפרופילים — את אנשי השטח
+function calendarAgents(me) {
+  const self = [{ uid: me.uid, name: me.name || '' }];
+  if (USER_PROFILES[me.profile]?.role === 'field') return self;
+  const list = fieldTeam(me);
+  return list.length ? list : self;
+}
+
+function calendarData() {
+  const live = new Set(all.map((c) => c.id));
+  return { events: liveEvents(), companies: all, meetings: mine && mine !== 'error' ? mine.filter((m) => live.has(m.companyId)) : [], plan: plan || {} };
+}
+
+function drawRotation() {
+  const { root, me } = ctx;
+  root.onclick = onClick;
+  let agents = fieldTeam(me, 'building');
+  if (!agents.some((a) => a.uid === me.uid) && USER_PROFILES[me.profile]?.role === 'field') agents = [{ uid: me.uid, name: me.name || '' }, ...agents];
+  root.innerHTML = plan === null ? '<p class="muted" role="status">טוען…</p>'
+    : rotationHtml({ anchor: view.rotAnchor || todayIso(), today: todayIso(), agents, plan, events: liveEvents(), me });
+}
+
+function drawCalendar() {
+  const { root, me } = ctx;
+  root.onclick = onClick;
+  const agents = calendarAgents(me);
+  root.innerHTML = calendarHtml({
+    mode: view.calMode || 'personal', agentUid: view.calAgent || agents[0].uid, agents,
+    date: view.calDate || todayIso(), today: todayIso(), data: { ...calendarData(), plan },
+  });
+}
+
+function onChange(e) {
+  const t = e.target;
+  if (t.matches('select[data-duty]')) {
+    setDuty(ctx.me, t.dataset, t.value).then((queued) => { if (queued) alert(QUEUED); },
+      (x) => { alert(x.code === 'permission-denied' ? 'אין הרשאה לשבץ את האדם הזה' : 'השמירה נכשלה. נסו שוב'); draw(); });
+  }
+  if (t.matches('input[data-caldate]') && t.value) { view.calDate = t.value; draw(); }
 }
 
 function drawResources() {
@@ -213,6 +285,7 @@ function drawToday() {
     <h2>התאגידים שלי (${esc(my.length)})</h2>
     ${my.length ? `<ul class="list">${shown.map((c) => companyRow(c, today, naLine(c))).join('')}</ul>`
       : '<p class="muted">אין לך עדיין תאגידים. אפשר לקחת בעלות מהרשימה למטה, או ממסך התאגידים.</p>'}
+    ${clustersHtml(me)}
     ${my.length > MY_CAP ? `<button type="button" class="secondary" data-act="toggleall">${view.all ? `רק ${esc(MY_CAP)} הדחופים` : `כל ${esc(my.length)} התאגידים`}</button>` : ''}
     ${can('claimCompanies', me) ? `
       <h2>תאגידים לא משויכים</h2>
@@ -221,6 +294,15 @@ function drawToday() {
       <p id="poolcount" class="muted" role="status"></p>
       <ul class="list" id="pool"></ul>` : ''}`;
   drawPool();
+}
+
+// ערים עם כמה תאגידים שלי — הצעה ליום שטח אחד (האפיון §7.8)
+function clustersHtml(me) {
+  const cl = cityClusters(all, me.uid).slice(0, 5);
+  if (!cl.length || !can('viewRoute', me)) return '';
+  return `<h2>ימי שטח מוצעים</h2>
+    <ul class="list">${cl.map((x) => `<li class="card cluster"><span><strong>${esc(x.city)}</strong> <span class="muted">· ${esc(x.companies.length)} תאגידים</span></span>
+      <button type="button" class="secondary" data-act="routeCluster" data-city="${esc(x.city)}">לתכנן מסלול</button></li>`).join('')}</ul>`;
 }
 
 function weekHtml(me, today) {
@@ -611,6 +693,26 @@ function onClick(e) {
     }
   }
   if (act === 'perfMode') { view.perfMode = b.dataset.mode; draw(); }
+  if (act === 'rotWeek') { view.rotAnchor = addDays(view.rotAnchor || todayIso(), Number(b.dataset.delta)); draw(); }
+  if (act === 'calMode') { view.calMode = b.dataset.mode; draw(); }
+  if (act === 'calAgent') { view.calAgent = b.dataset.uid; draw(); }
+  if (act === 'calDay') { view.calDate = b.dataset.date; draw(); }
+  if (act === 'calMonth') {
+    const [y, m] = (view.calDate || todayIso()).split('-').map(Number);
+    view.calDate = new Date(Date.UTC(y, m - 1 + Number(b.dataset.delta), 1)).toISOString().slice(0, 10);
+    draw();
+  }
+  if (act === 'ics') {
+    const agents = calendarAgents(me);
+    const agent = agents.find((a) => a.uid === view.calAgent) || agents[0];
+    if (!downloadIcs(agent, todayIso(), calendarData())) notify('אין מה לייצא: אין נחיתות, תורנויות או פעולות בחודשיים הקרובים.');
+  }
+  if (act === 'routeCluster') {
+    const cl = cityClusters(all, me.uid).find((x) => x.city === b.dataset.city);
+    startRoute(cl ? cl.companies.map((c) => c.id) : []);
+    view = { ...view, name: 'route' };
+    draw();
+  }
   if (act === 'settings') {
     view = { ...view, name: 'settingsForm' };
     drawSettingsForm(ctx.root, me, settings, (saved, queued) => {

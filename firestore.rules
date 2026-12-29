@@ -366,6 +366,33 @@ service cloud.firestore {
         && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
     }
 
+    // ---------- צוות: שם, פרופיל ומחלקות בלבד (בלי מייל והרשאות) ----------
+    // כל מי שבפנים קורא — לסבב, ליומן ולבחירת מלווה. רק מנהל משתמשים כותב, יחד עם users
+    match /team/{uid} {
+      allow read: if isMember();
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'profile', 'domains'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && request.resource.data.profile in ['field', 'coordinator', 'manager', 'exec']
+        && request.resource.data.domains is list;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- סבב: שיבוץ יומי נתב"ג/שטח (האפיון §8.4, §9.3) ----------
+    // מזהה = uid_תאריך. כל אחד משבץ את עצמו; setAnyDuty משבץ אחרים. רק בנייה (נתב"ג)
+    match /dayPlan/{id} {
+      allow read: if isMember() && 'building' in me().domains;
+      allow create, update: if isMember() && 'building' in me().domains && hasPerm('viewRotation')
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'date', 'duty', 'setBy', 'setByName', 'updatedAt'])
+        && id == request.resource.data.uid + '_' + request.resource.data.date
+        && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.duty in ['field', 'airport']
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && (request.resource.data.uid == request.auth.uid || hasPerm('setAnyDuty'))
+        && request.resource.data.setBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+      allow delete: if false; // מחזירים ל"שטח" במקום למחוק
+    }
+
     // כל השאר נעול עד שהשלבים הבאים יפתחו אותו במפורש
     match /{document=**} {
       allow read, write: if false;

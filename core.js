@@ -448,8 +448,8 @@ export function translatorMatch(language, nat) {
 }
 
 // הפערים בנחיתה אחת. ריק = מכוסה.
-// ponytail: הפער "אף אחד לא משובץ לנתב"ג" נשען על לוח הסבב — נכנס בשלב 6
-export function landingGaps(ev, today) {
+// plan: לוח הסבב (מזהה → שיבוץ). בלעדיו לא בודקים את פער התורנות
+export function landingGaps(ev, today, plan) {
   const gaps = [];
   const missing = (Number(ev.signersNeeded) || 0) - (ev.signers || []).length;
   if (missing === 1) gaps.push('חסר מחתים אחד');
@@ -460,11 +460,12 @@ export function landingGaps(ev, today) {
   }
   if (!ev.agentUid) gaps.push(`אין מנהל ${signLabel(ev.domain)}`);
   if (!ev.workerCount) gaps.push('לא ידוע כמה עובדים');
+  if (plan && SIGNING[ev.domain]?.hasFlight && !airportDutyOn(plan, ev.date)) gaps.push('אף אחד לא משובץ לנתב"ג');
   if (ev.date < today && ev.status === 'scheduled') gaps.push('עבר התאריך ולא דווח סיום');
   return gaps;
 }
 
-function addDays(iso, n) {
+export function addDays(iso, n) {
   return new Date(Date.parse(iso + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 }
 
@@ -649,4 +650,263 @@ export function validateSettings(s) {
   const t = s.targets;
   if (![t.monthlyLeads, t.quarterlyConversions].every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)) return 'יעד: מספר שלם (0 = אין יעד)';
   return '';
+}
+
+// ---------- סבב: נתב"ג או שטח (האפיון §8.4, §9.3) ----------
+export const DUTY = { field: 'יום שטח', airport: 'מנהל נחיתה' };
+export const dayPlanId = (uid, date) => `${uid}_${date}`;
+
+export function weekDates(today) {
+  const { start } = weekRange(today);
+  return [0, 1, 2, 3, 4, 5, 6].map((n) => addDays(start, n));
+}
+// שבוע עבודה: ראשון עד חמישי
+export const workWeek = (today) => weekDates(today).slice(0, 5);
+
+// ימי עבודה בטווח, עד היום (ימי שטח "בפועל" — לא סופרים את העתיד)
+export function workDaysIn(range, today) {
+  const out = [];
+  for (let d = range.start; d <= range.end && d <= today; d = addDays(d, 1)) {
+    if (new Date(d + 'T12:00:00Z').getUTCDay() <= 4) out.push(d);
+  }
+  return out;
+}
+
+export function dutyOf(plan, uid, date) {
+  return plan[dayPlanId(uid, date)]?.duty === 'airport' ? 'airport' : 'field';
+}
+
+export function airportDutyOn(plan, date) {
+  return Object.values(plan).some((p) => p.date === date && p.duty === 'airport');
+}
+
+export function landingsOn(events, date) {
+  return events.filter((e) => e.date === date && e.status !== 'cancelled');
+}
+
+// המציאות גוברת על התכנון: יום נתב"ג רק כשיש בו נחיתה, ומי שמנהל נחיתה באותו יום
+// נמצא בנתב"ג גם אם לא שובץ. שיבוץ לנתב"ג בלי נחיתה = יום שטח
+export function effectiveDay(plan, uid, date, events) {
+  const day = landingsOn(events, date);
+  if (!day.length) return 'field';
+  return dutyOf(plan, uid, date) === 'airport' || day.some((e) => e.agentUid === uid) ? 'airport' : 'field';
+}
+
+export function fieldDaysIn(dates, uid, plan, events) {
+  return dates.filter((d) => effectiveDay(plan, uid, d, events) === 'field').length;
+}
+
+// ---------- יומן (האפיון §9.2) ----------
+// מה קורה לאיש שטח בטווח: נחיתות שהוא מנהל, פעולות הבאות בתאגידים שלו,
+// פגישות שתועדו, ותורנות נתב"ג
+export function calendarItems(uid, from, to, { events, companies, meetings, plan }) {
+  const inR = (d) => d && d >= from && d <= to;
+  const items = [
+    ...events.filter((e) => e.agentUid === uid && e.status !== 'cancelled' && inR(e.date))
+      .map((e) => ({ date: e.date, time: e.time || '', kind: 'landing', title: e.companyName, id: e.id, companyId: e.companyId, status: e.status, ev: e })),
+    ...companies.filter((c) => c.agentUid === uid && inR(c.nextAction?.date))
+      .map((c) => ({ date: c.nextAction.date, time: '', kind: 'action', title: `${c.name}: ${c.nextAction.what || 'פעולה הבאה'}`, id: c.id, companyId: c.id })),
+    ...meetings.filter((m) => (m.leadAgentUid === uid || (m.accompaniedBy || []).some((a) => a.uid === uid)) && inR(m.date))
+      .map((m) => ({ date: m.date, time: '', kind: 'meeting', title: m.companyName, id: m.companyId + m.date, companyId: m.companyId })),
+    ...Object.values(plan).filter((p) => p.uid === uid && p.duty === 'airport' && inR(p.date))
+      .map((p) => ({ date: p.date, time: '', kind: 'airport', title: 'תורנות נתב"ג', id: p.date })),
+  ];
+  const order = { airport: 0, landing: 1, meeting: 2, action: 3 };
+  return items.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '99').localeCompare(b.time || '99') || order[a.kind] - order[b.kind]);
+}
+
+// קובץ ICS ליומן של הטלפון. אירוע בלי שעה = יום שלם; עם שעה = שעה אחת, בשעון ישראל
+const icsText = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+const ICS_KIND = { landing: 'נחיתה', action: 'לעשות', meeting: 'פגישה', airport: 'נתב"ג' };
+export function buildIcs(items, stampIso) {
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Monox//Field//HE', 'CALSCALE:GREGORIAN'];
+  const stamp = stampIso.replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  for (const it of items) {
+    const d = it.date.replace(/-/g, '');
+    L.push('BEGIN:VEVENT', `UID:${it.kind}-${it.id}-${d}@monox-field`, `DTSTAMP:${stamp}`);
+    if (it.time) {
+      const [h, m] = it.time.split(':').map(Number);
+      const end = `${String(Math.min(h + 1, 23)).padStart(2, '0')}${String(m).padStart(2, '0')}00`;
+      L.push(`DTSTART;TZID=Asia/Jerusalem:${d}T${it.time.replace(':', '')}00`, `DTEND;TZID=Asia/Jerusalem:${d}T${end}`);
+    } else {
+      L.push(`DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${addDays(it.date, 1).replace(/-/g, '')}`);
+    }
+    L.push(`SUMMARY:${icsText(`${ICS_KIND[it.kind]} — ${it.title}`)}`, 'END:VEVENT');
+  }
+  L.push('END:VCALENDAR');
+  return L.join('\r\n');
+}
+
+// ---------- תכנון מסלול (האפיון §7.7–7.8) ----------
+// הרזולוציה היא יישוב, לא רחוב: אין גיאוקודינג ואין קריאת שרת. שני תאגידים
+// באותה עיר הם עצירה אחת. מספיק כדי לענות "באיזה סדר לנסוע", לא לדקות מדויקות
+export const CITY_GEO = [
+  { city: 'תל אביב', lat: 32.0853, lon: 34.7818, alias: ['ת"א', 'ת״א'] },
+  { city: 'רמת גן', lat: 32.0684, lon: 34.8248 },
+  { city: 'בני ברק', lat: 32.0809, lon: 34.8338 },
+  { city: 'גבעתיים', lat: 32.0723, lon: 34.8122 },
+  { city: 'חולון', lat: 32.0158, lon: 34.7874 },
+  { city: 'אזור', lat: 32.0197, lon: 34.8003 },
+  { city: 'אור יהודה', lat: 32.0300, lon: 34.8500 },
+  { city: 'פתח תקוה', lat: 32.0840, lon: 34.8878, alias: ['פתח תקווה', 'פ"ת', 'פ״ת', 'קריית מטלון'] },
+  { city: 'ראש העין', lat: 32.0955, lon: 34.9560 },
+  { city: 'קרית אונו', lat: 32.0553, lon: 34.8556, alias: ['קריית אונו'] },
+  { city: 'יהוד', lat: 32.0333, lon: 34.8917 },
+  { city: 'כפר קאסם', lat: 32.1150, lon: 34.9770 },
+  { city: 'איירפורט סיטי', lat: 32.0000, lon: 34.8790 },
+  { city: 'הרצליה', lat: 32.1624, lon: 34.8447 },
+  { city: 'הוד השרון', lat: 32.1500, lon: 34.8900 },
+  { city: 'כפר סבא', lat: 32.1750, lon: 34.9070 },
+  { city: 'נתניה', lat: 32.3215, lon: 34.8532 },
+  { city: 'בני דרור', lat: 32.2600, lon: 34.9100 },
+  { city: 'עמק חפר', lat: 32.3600, lon: 34.9000 },
+  { city: 'עולש', lat: 32.3300, lon: 34.9500 },
+  { city: 'טייבה', lat: 32.2650, lon: 35.0080 },
+  { city: 'ראשון לציון', lat: 31.9730, lon: 34.7925, alias: ['ראשל"צ', 'ראשל״צ'] },
+  { city: 'רחובות', lat: 31.8942, lon: 34.8117 },
+  { city: 'נס ציונה', lat: 31.9300, lon: 34.7990, alias: ['נסציונה'] },
+  { city: 'יבנה', lat: 31.8783, lon: 34.7395 },
+  { city: 'גדרה', lat: 31.8138, lon: 34.7783 },
+  { city: 'כנות', lat: 31.7900, lon: 34.7700 },
+  { city: 'חפץ חיים', lat: 31.7800, lon: 34.8100 },
+  { city: 'קיבוץ חולדה', lat: 31.8330, lon: 34.8830, alias: ['חולדה'] },
+  { city: 'ירושלים', lat: 31.7683, lon: 35.2137, alias: ['ירשולים', 'הר החוצבים'] },
+  { city: 'מבשרת ציון', lat: 31.7970, lon: 35.1470 },
+  { city: 'מודיעין', lat: 31.8928, lon: 35.0104 },
+  { city: 'שילת', lat: 31.9250, lon: 35.0250 },
+  { city: 'שער בנימין', lat: 31.8700, lon: 35.2800 },
+  { city: 'אשדוד', lat: 31.8014, lon: 34.6435 },
+  { city: 'אשקלון', lat: 31.6688, lon: 34.5715 },
+  { city: 'קרית גת', lat: 31.6100, lon: 34.7642, alias: ['קריית גת'] },
+  { city: 'מבקיעים', lat: 31.6280, lon: 34.5680 },
+  { city: 'באר שבע', lat: 31.2530, lon: 34.7915, alias: ['ב"ש', 'ב״ש'] },
+  { city: 'עומר', lat: 31.2680, lon: 34.8470 },
+  { city: 'נתיבות', lat: 31.4200, lon: 34.5885 },
+  { city: 'שדרות', lat: 31.5250, lon: 34.5960 },
+  { city: 'נגב מערבי', lat: 31.2100, lon: 34.3300 },
+  { city: 'אילת', lat: 29.5577, lon: 34.9519 },
+  { city: 'חדרה', lat: 32.4340, lon: 34.9196 },
+  { city: 'אור עקיבא', lat: 32.5100, lon: 34.9200 },
+  { city: 'קיסריה', lat: 32.5000, lon: 34.8950 },
+  { city: 'כפר קרע', lat: 32.5060, lon: 35.0470 },
+  { city: 'יקנעם עילית', lat: 32.6600, lon: 35.1100, alias: ['יוקנעם', 'יקנעם'] },
+  { city: 'טירת הכרמל', lat: 32.7600, lon: 34.9700 },
+  { city: 'חיפה', lat: 32.7940, lon: 34.9896 },
+  { city: 'נשר', lat: 32.7700, lon: 35.0400 },
+  { city: 'עפולה', lat: 32.6078, lon: 35.2897 },
+  { city: 'נוף הגליל', lat: 32.7100, lon: 35.3200 },
+  { city: 'נצרת', lat: 32.7000, lon: 35.3000 },
+  { city: 'עילוט', lat: 32.7300, lon: 35.2500 },
+  { city: 'דיר חנא', lat: 32.8600, lon: 35.3600, alias: ['ד.ר חנא'] },
+];
+// נקודות מוצא שמקלידים בשם ולא לפי עיר — נבדקות לפני הערים
+export const ROUTE_PLACES = [
+  { city: 'פארק עופר פתח תקוה', lat: 32.1012, lon: 34.8567, alias: ['פארק עופר', 'עופר פארק'] },
+  { city: 'נתב"ג', lat: 32.0004, lon: 34.8706, alias: ['נתב״ג', 'נתבג', 'בן גוריון', 'בן-גוריון'] },
+];
+export const ROUTE_DEFAULT_FROM = 'פארק עופר פתח תקוה';
+export const ROUTE_VISIT_MIN = 48; // 40 לפגישה ועוד 8 לחניה והמתנה
+
+// ההתאמה שנגמרת אחרונה בטקסט מנצחת: "שדרות ירושלים 1 יבנה" היא יבנה,
+// ו"אור יהודה" לא נבלעת ב"יהוד"
+export function matchPlace(text, extra = []) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  let best = null; let bestEnd = -1; let bestLen = 0;
+  for (const p of [...extra, ...CITY_GEO]) {
+    for (const al of [p.city, ...(p.alias || [])]) {
+      const pos = s.lastIndexOf(al);
+      if (pos < 0) continue;
+      const end = pos + al.length;
+      if (end > bestEnd || (end === bestEnd && al.length > bestLen)) { best = p; bestEnd = end; bestLen = al.length; }
+    }
+  }
+  return best;
+}
+
+// דקות נהיגה: קו אוויר × 1.3, ומהירות לפי אורך הקטע
+export function legMinutes(a, b) {
+  if (!a || !b) return 0;
+  const rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat); const dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  const km = 2 * 6371 * Math.asin(Math.sqrt(h)) * 1.3;
+  if (km < 0.5) return 0;
+  const kmh = km < 5 ? 24 : km < 15 ? 38 : km < 40 ? 62 : 82;
+  return Math.round((km / kmh) * 60);
+}
+
+function routeMinutes(stops, from, to) {
+  let total = 0; let prev = from;
+  for (const s of stops) { total += legMinutes(prev, s); prev = s; }
+  return total + legMinutes(prev, to);
+}
+
+// שכן קרוב, ואז 2-opt עד שאין שיפור (נקודות הקצה קבועות)
+export function orderStops(stops, from, to) {
+  if (stops.length <= 1) return stops.slice();
+  const left = stops.slice(); let seq = []; let cur = from;
+  while (left.length) {
+    let bi = 0; let bd = Infinity;
+    left.forEach((s, i) => { const d = legMinutes(cur, s); if (d < bd) { bd = d; bi = i; } });
+    seq.push(left[bi]); cur = left[bi]; left.splice(bi, 1);
+  }
+  let improved = true; let guard = 0;
+  while (improved && guard++ < 100) {
+    improved = false;
+    for (let i = 0; i < seq.length - 1; i++) {
+      for (let j = i + 1; j < seq.length; j++) {
+        const cand = [...seq.slice(0, i), ...seq.slice(i, j + 1).reverse(), ...seq.slice(j + 1)];
+        if (routeMinutes(cand, from, to) < routeMinutes(seq, from, to)) { seq = cand; improved = true; }
+      }
+    }
+  }
+  return seq;
+}
+
+// תאגיד שכתובתו לא זוהתה יוצא ל-skipped ומוצג — לא נעלם בשקט
+export function buildRoute(companies, fromText, toText) {
+  const from = matchPlace(fromText, ROUTE_PLACES);
+  const to = String(toText || '').trim() ? matchPlace(toText, ROUTE_PLACES) : from;
+  if (!from) return { error: 'לא זיהינו את נקודת המוצא', stops: [], skipped: [] };
+  if (!to) return { error: 'לא זיהינו את נקודת הסיום', stops: [], skipped: [] };
+  const skipped = []; const byCity = new Map();
+  for (const c of companies) {
+    const geo = matchPlace(c.address);
+    if (!geo) { skipped.push(c); continue; }
+    if (!byCity.has(geo.city)) byCity.set(geo.city, { ...geo, companies: [] });
+    byCity.get(geo.city).companies.push(c);
+  }
+  let prev = from;
+  const stops = orderStops([...byCity.values()], from, to).map((s) => {
+    const legMin = legMinutes(prev, s); prev = s;
+    return { ...s, legMin };
+  });
+  const backMin = legMinutes(prev, to);
+  const visits = stops.reduce((n, s) => n + s.companies.length, 0);
+  const driveMin = stops.reduce((n, s) => n + s.legMin, 0) + backMin;
+  const workMin = visits * ROUTE_VISIT_MIN;
+  return { error: '', from, to, stops, skipped, backMin, driveMin, workMin, totalMin: driveMin + workMin, visits };
+}
+
+export function routeMapUrl(r) {
+  if (!r || r.error || !r.stops.length) return '';
+  const pt = (p) => `${p.lat},${p.lon}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${pt(r.from)}&destination=${pt(r.to)}&waypoints=${encodeURIComponent(r.stops.map(pt).join('|'))}&travelmode=driving`;
+}
+
+// ערים שבהן לאיש השטח יש לפחות min תאגידים — יום שטח אחד מכסה כמה ביקורים.
+// כל שלב פרט לרדום (8): סינון ל"פעילים" הוציא את שלב 1, רוב הרשימה
+export function cityClusters(companies, uid, min = 2) {
+  const by = new Map();
+  for (const c of companies) {
+    if (c.agentUid !== uid || c.stage === 8) continue;
+    const geo = matchPlace(c.address);
+    if (!geo) continue;
+    if (!by.has(geo.city)) by.set(geo.city, []);
+    by.get(geo.city).push(c);
+  }
+  return [...by].filter(([, list]) => list.length >= min)
+    .map(([city, list]) => ({ city, companies: list }))
+    .sort((a, b) => b.companies.length - a.companies.length || a.city.localeCompare(b.city, 'he'));
 }

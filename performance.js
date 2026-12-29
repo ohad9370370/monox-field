@@ -1,17 +1,19 @@
 // ביצועים (האפיון §9.4): המסך של ישיבת הסיכום — לכל איש שטח בתקופה.
 // ויעדים ותקרות תגמול לכל מחלקה (approveRewards).
-// ponytail: "ימי שטח בפועל" נשען על לוח הסבב — נכנס עם הסבב (שלב 7 בתוכנית)
 import { doc, writeBatch, collection, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   esc, DOMAINS, SIGNING, WEEKLY_MEETING_TARGET, REWARD_PARTS, periodRange, agentReport, capsFor, validateSettings,
+  workDaysIn, fieldDaysIn,
 } from './core.js';
 import { db, commit } from './firebase.js';
 
 // OX Agent: [javascript-xss-prevention] כל ערך מהמסד עובר esc() לפני innerHTML
 const MODES = { week: 'שבועי', month: 'חודשי', quarter: 'רבעוני' };
 
-export function performanceHtml({ mode, today, agents, data, settings, pending, canSettings, domains }) {
+export function performanceHtml({ mode, today, agents, data, settings, pending, canSettings, domains, plan }) {
   const range = periodRange(mode, today);
+  // ימי שטח בפועל: ימי עבודה עד היום, פחות ימי נתב"ג שהיו בהם נחיתות (רק כשיש סבב)
+  const workDays = plan ? workDaysIn(range, today) : null;
   // היעד לפגישות: 4 בשבוע; בחודש וברבעון — לפי מספר השבועות בתקופה
   const weeks = mode === 'week' ? 1 : mode === 'month' ? 4 : 13;
   const meetTarget = WEEKLY_MEETING_TARGET * weeks;
@@ -40,6 +42,7 @@ export function performanceHtml({ mode, today, agents, data, settings, pending, 
           <h2>${esc(a.name || 'ללא שם')}</h2>
           <div class="stats">
             ${stat('פגישות', `${esc(r.led)} מתוך ${esc(meetTarget)}`, met ? 'ok' : 'flag-attention')}
+            ${workDays ? stat('ימי שטח בפועל', `${esc(fieldDaysIn(workDays, a.uid, plan, data.events))} מתוך ${esc(workDays.length)}`) : ''}
             ${stat('ליווי', esc(r.accompanied))}
             ${stat('קידומי שלב', esc(r.advances))}
             ${stat('לידים חדשים', leadsTarget ? `${esc(r.newLeads)} מתוך ${esc(leadsTarget)}` : esc(r.newLeads), leadsTarget ? (r.newLeads >= leadsTarget ? 'ok' : 'flag-attention') : '')}

@@ -508,3 +508,109 @@ test('validateRewards ו-validateSettings', () => {
   assert.equal(validateSettings({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { monthlyLeads: 8, quarterlyConversions: 0 } }), '');
   assert.notEqual(validateSettings({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { monthlyLeads: 2.5, quarterlyConversions: 0 } }), '');
 });
+
+// ---------- שלב 7: סבב, יומן, מסלול ----------
+import {
+  weekDates, workWeek, workDaysIn, dayPlanId, dutyOf, airportDutyOn, effectiveDay, fieldDaysIn,
+  calendarItems, buildIcs, matchPlace, legMinutes, buildRoute, routeMapUrl, cityClusters,
+} from './core.js';
+
+const PLAN7 = {
+  [dayPlanId('a', '2026-12-28')]: { uid: 'a', date: '2026-12-28', duty: 'airport' },
+  [dayPlanId('a', '2026-12-29')]: { uid: 'a', date: '2026-12-29', duty: 'airport' },
+  [dayPlanId('b', '2026-12-30')]: { uid: 'b', date: '2026-12-30', duty: 'field' },
+};
+const EVS7 = [
+  { id: 'e1', agentUid: 'b', date: '2026-12-28', status: 'scheduled', domain: 'building', companyName: 'אלפא', time: '06:30' },
+  { id: 'e2', agentUid: 'b', date: '2026-12-30', status: 'scheduled', domain: 'building', companyName: 'בטא' },
+  { id: 'e3', agentUid: 'a', date: '2026-12-31', status: 'cancelled', domain: 'building', companyName: 'גמא' },
+];
+
+test('weekDates, workWeek, workDaysIn', () => {
+  assert.deepEqual(weekDates('2026-12-29'), ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']);
+  assert.deepEqual(workWeek('2026-12-29'), ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31']);
+  // עד היום בלבד, בלי שישי ושבת
+  assert.deepEqual(workDaysIn({ start: '2026-12-24', end: '2026-12-31' }, '2026-12-29'), ['2026-12-24', '2026-12-27', '2026-12-28', '2026-12-29']);
+});
+
+test('effectiveDay: נחיתה קובעת, שיבוץ בלי נחיתה הוא יום שטח', () => {
+  assert.equal(dutyOf(PLAN7, 'a', '2026-12-28'), 'airport');
+  assert.equal(dutyOf(PLAN7, 'a', '2026-12-30'), 'field');
+  assert.equal(effectiveDay(PLAN7, 'a', '2026-12-28', EVS7), 'airport');   // משובץ ויש נחיתה
+  assert.equal(effectiveDay(PLAN7, 'a', '2026-12-29', EVS7), 'field');     // משובץ, אין נחיתה
+  assert.equal(effectiveDay(PLAN7, 'b', '2026-12-30', EVS7), 'airport');   // לא משובץ, אבל מנהל את הנחיתה
+  assert.equal(effectiveDay(PLAN7, 'a', '2026-12-31', EVS7), 'field');     // הנחיתה בוטלה
+  assert.equal(fieldDaysIn(workWeek('2026-12-29'), 'a', PLAN7, EVS7), 4);
+  assert.equal(airportDutyOn(PLAN7, '2026-12-28'), true);
+  assert.equal(airportDutyOn(PLAN7, '2026-12-30'), false);
+});
+
+test('landingGaps: פער תורנות רק כשיש לוח ורק בנחיתה בנתב"ג', () => {
+  const ev = { domain: 'building', date: '2026-12-30', signersNeeded: 0, signers: [], translator: { name: 'x', language: 'רוסית' }, agentUid: 'b', workerCount: 6, status: 'scheduled' };
+  assert.ok(landingGaps(ev, '2026-12-29', PLAN7).includes('אף אחד לא משובץ לנתב"ג'));
+  assert.ok(!landingGaps({ ...ev, date: '2026-12-28' }, '2026-12-27', PLAN7).includes('אף אחד לא משובץ לנתב"ג'));
+  assert.ok(!landingGaps(ev, '2026-12-29').includes('אף אחד לא משובץ לנתב"ג'));
+  assert.ok(!landingGaps({ ...ev, domain: 'agriculture' }, '2026-12-29', PLAN7).includes('אף אחד לא משובץ לנתב"ג'));
+});
+
+test('calendarItems: נחיתות, פעולות, פגישות ותורנות — ממוין', () => {
+  const items = calendarItems('a', '2026-12-27', '2027-01-02', {
+    events: [...EVS7, { id: 'e4', agentUid: 'a', date: '2026-12-29', time: '08:00', status: 'scheduled', companyName: 'דלתא' }],
+    companies: [{ id: 'c1', name: 'אלפא', agentUid: 'a', nextAction: { what: 'להתקשר', date: '2026-12-29' } }, { id: 'c2', agentUid: 'b', nextAction: { date: '2026-12-29' } }],
+    meetings: [{ companyId: 'c9', companyName: 'זטא', leadAgentUid: 'b', date: '2026-12-28', accompaniedBy: [{ uid: 'a' }] }],
+    plan: PLAN7,
+  });
+  assert.deepEqual(items.map((i) => [i.date, i.kind]), [
+    ['2026-12-28', 'airport'], ['2026-12-28', 'meeting'],
+    ['2026-12-29', 'landing'], ['2026-12-29', 'airport'], ['2026-12-29', 'action'],
+  ]);
+  assert.equal(items[4].title, 'אלפא: להתקשר');
+});
+
+test('buildIcs: יום שלם, שעה בשעון ישראל, ובריחת תווים', () => {
+  const ics = buildIcs([
+    { date: '2026-12-29', time: '', kind: 'action', title: 'אלפא, בע"מ; בדיקה', id: 'c1' },
+    { date: '2026-12-30', time: '06:30', kind: 'landing', title: 'בטא', id: 'e2' },
+  ], '2026-12-29T10:11:12.000Z');
+  assert.match(ics, /^BEGIN:VCALENDAR\r\n/);
+  assert.match(ics, /DTSTART;VALUE=DATE:20261229\r\nDTEND;VALUE=DATE:20261230/);
+  assert.match(ics, /DTSTART;TZID=Asia\/Jerusalem:20261230T063000\r\nDTEND;TZID=Asia\/Jerusalem:20261230T073000/);
+  assert.match(ics, /SUMMARY:לעשות — אלפא\\, בע"מ\\; בדיקה/);
+  assert.match(ics, /DTSTAMP:20261229T101112Z/);
+  assert.match(ics, /END:VCALENDAR$/);
+});
+
+test('matchPlace: ההתאמה האחרונה בכתובת מנצחת', () => {
+  assert.equal(matchPlace('שדרות ירושלים 1 יבנה').city, 'יבנה');
+  assert.equal(matchPlace('הברזל 3 אור יהודה').city, 'אור יהודה');
+  assert.equal(matchPlace('ז\'בוטינסקי 7 פ"ת').city, 'פתח תקוה');
+  assert.equal(matchPlace('רחוב לא ידוע 4'), null);
+});
+
+test('buildRoute: עצירה לכל עיר, לא מזוהה ב-skipped, זמן ביקור 48', () => {
+  const r = buildRoute([
+    { id: '1', name: 'א', address: 'הרצל 1 חולון' },
+    { id: '2', name: 'ב', address: 'סוקולוב 2 חולון' },
+    { id: '3', name: 'ג', address: 'הנשיא 5 חיפה' },
+    { id: '4', name: 'ד', address: '' },
+  ], 'פארק עופר', '');
+  assert.equal(r.error, '');
+  assert.equal(r.stops.length, 2);
+  assert.equal(r.visits, 3);
+  assert.equal(r.workMin, 144);
+  assert.deepEqual(r.skipped.map((c) => c.id), ['4']);
+  assert.equal(r.to.city, 'פארק עופר פתח תקוה');
+  assert.ok(r.totalMin === r.driveMin + r.workMin);
+  assert.match(routeMapUrl(r), /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&origin=/);
+  assert.equal(buildRoute([], 'שום מקום', '').error, 'לא זיהינו את נקודת המוצא');
+  assert.equal(legMinutes({ lat: 32, lon: 34.8 }, { lat: 32, lon: 34.8 }), 0);
+});
+
+test('cityClusters: לפחות 2, בלי רדומים, רק שלי', () => {
+  const cl = cityClusters([
+    { agentUid: 'a', stage: 1, address: 'א 1 חולון' }, { agentUid: 'a', stage: 3, address: 'ב 2 חולון' },
+    { agentUid: 'a', stage: 8, address: 'ג 3 חולון' }, { agentUid: 'a', stage: 1, address: 'ד 4 חיפה' },
+    { agentUid: 'b', stage: 1, address: 'ה 5 חיפה' },
+  ], 'a');
+  assert.deepEqual(cl.map((c) => [c.city, c.companies.length]), [['חולון', 2]]);
+});

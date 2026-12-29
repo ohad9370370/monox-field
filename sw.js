@@ -4,7 +4,7 @@ const CACHE = 'monox-v1';
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.json', 'icon-192.png', 'icon-512.png',
-  'app.js', 'core.js', 'firebase.js', 'companies.js', 'meetings.js', 'users.js', 'backup.js', 'events.js', 'resources.js', 'rewards.js', 'performance.js',
+  'app.js', 'core.js', 'firebase.js', 'companies.js', 'meetings.js', 'users.js', 'backup.js', 'events.js', 'resources.js', 'rewards.js', 'performance.js', 'rotation.js', 'calendar.js', 'route.js',
   SDK + 'firebase-app.js', SDK + 'firebase-auth.js', SDK + 'firebase-firestore.js',
 ];
 
