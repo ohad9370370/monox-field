@@ -72,7 +72,10 @@ service cloud.firestore {
       return d.keys().hasOnly(['name', 'domain', 'sector', 'stage', 'agentUid', 'agentName',
           'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
           'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deletedAt', 'deletedBy', 'legacy',
-          'health', 'nextAction', 'lastContact', 'convertedAt', 'firstEvent'])
+          'health', 'nextAction', 'lastContact', 'convertedAt', 'firstEvent', 'rewards', 'rewardRequest'])
+        && (d.get('rewards', null) == null || validRewards(d.rewards))
+        && (d.get('rewardRequest', null) == null || (d.rewardRequest is map
+            && d.rewardRequest.keys().hasOnly(['proposed', 'by', 'byName', 'at']) && validRewards(d.rewardRequest.proposed)))
         && d.get('health', 'ok') in ['ok', 'attention', 'frozen']
         && (d.get('nextAction', null) == null || validNextAction(d.nextAction))
         && d.get('lastContact', '') is string && d.get('lastContact', '').size() <= 10
@@ -106,6 +109,41 @@ service cloud.firestore {
         && !exists(path) && existsAfter(path)
         && getAfter(path).data.companyId == id
         && request.resource.data.convertedAt == getAfter(path).data.date;
+    }
+
+    // ---------- תנאי תגמול (האפיון §8.3) ----------
+    function validRewards(r) {
+      return r is map && r.keys().hasOnly(['salary', 'topup', 'transferPct'])
+        && r.salary is number && r.salary >= 0 && r.salary <= 1000
+        && r.topup is number && r.topup >= 0 && r.topup <= 1000
+        && r.transferPct is number && r.transferPct >= 0 && r.transferPct <= 10;
+    }
+
+    // התקרות של מחלקת התאגיד; בלי הגדרה — התקן
+    function withinCaps(r, domain) {
+      let p = /databases/$(database)/documents/settings/$(domain);
+      let caps = exists(p) ? get(p).data.get('rewardCaps', {}) : {};
+      return r.salary <= caps.get('salary', 5) && r.topup <= caps.get('topup', 10)
+        && r.transferPct <= caps.get('transferPct', 0.4);
+    }
+
+    function notIncrease(r, old) {
+      return old == null || (r.salary <= old.salary && r.topup <= old.topup && r.transferPct <= old.transferPct);
+    }
+
+    // approveRewards: הכל, בלי תקרה (כולל אישור ודחייה של בקשה).
+    // editRewards: הורדה או הזנה ראשונה בתוך התקרה; העלאה רק כבקשה בשמו, בתוך התקרה; ביטול בקשה שלו
+    function rewardsOk() {
+      let d = request.resource.data;
+      let old = resource.data;
+      return hasPerm('approveRewards')
+        || (hasPerm('editRewards')
+            && (!changedKeys().hasAny(['rewards'])
+                || (withinCaps(d.rewards, d.domain) && notIncrease(d.rewards, old.get('rewards', null))))
+            && (!changedKeys().hasAny(['rewardRequest'])
+                || (d.get('rewardRequest', null) == null && old.rewardRequest.by == request.auth.uid)
+                || (d.get('rewardRequest', null) != null && d.rewardRequest.by == request.auth.uid
+                    && d.rewardRequest.at == request.time && withinCaps(d.rewardRequest.proposed, d.domain))));
     }
 
     function changedKeys() {
@@ -145,9 +183,11 @@ service cloud.firestore {
         && (!changedKeys().hasAny(['agentUid']) || okAgentChange())
         && (okStage(resource.data.stage, request.resource.data.stage) || converting(id))
         && (!changedKeys().hasAny(['convertedAt', 'firstEvent']) || converting(id))
+        && (!changedKeys().hasAny(['rewards', 'rewardRequest']) || rewardsOk())
         && (hasPerm('editAllCompanies') || resource.data.agentUid == request.auth.uid
             || changedKeys().hasOnly(['agentUid', 'agentName', 'updatedAt', 'updatedBy'])
-            || (converting(id) && changedKeys().hasOnly(['stage', 'convertedAt', 'firstEvent', 'updatedAt', 'updatedBy'])));
+            || (converting(id) && changedKeys().hasOnly(['stage', 'convertedAt', 'firstEvent', 'updatedAt', 'updatedBy']))
+            || (hasPerm('approveRewards') && changedKeys().hasOnly(['rewards', 'rewardRequest', 'updatedAt', 'updatedBy'])));
 
       // מחיקה רכה בלבד: deletedAt. מחיקה פיזית אסורה לכולם (האפיון §13.2 סעיף 7)
       allow delete: if false;
@@ -173,7 +213,7 @@ service cloud.firestore {
       let after = getAfter(/databases/$(database)/documents/companies/$(d.companyId)).data;
       return d.keys().hasOnly(['companyId', 'companyName', 'domain', 'date', 'notes', 'outcome',
           'loggedBy', 'loggedByName', 'leadAgentUid', 'leadAgentName', 'participants',
-          'stageBefore', 'stageAfter', 'nextAction', 'helpNeeded', 'helpWhat', 'createdAt'])
+          'stageBefore', 'stageAfter', 'nextAction', 'helpNeeded', 'helpWhat', 'createdAt', 'accompaniedBy'])
         && d.domain in me().domains && c.domain == d.domain && c.deletedAt == null
         && (c.agentUid == request.auth.uid || hasPerm('editAllCompanies'))
         && d.leadAgentUid == c.agentUid
@@ -186,7 +226,8 @@ service cloud.firestore {
         && d.get('participants', []) is list && d.get('participants', []).size() <= 20
         && (d.get('nextAction', null) == null || validNextAction(d.nextAction))
         && d.get('helpNeeded', false) is bool
-        && d.get('helpWhat', '') is string && d.get('helpWhat', '').size() <= 500;
+        && d.get('helpWhat', '') is string && d.get('helpWhat', '').size() <= 500
+        && d.get('accompaniedBy', []) is list && d.get('accompaniedBy', []).size() <= 10;
     }
 
     // ---------- נחיתות (אירועי החתמה) ----------
@@ -309,6 +350,20 @@ service cloud.firestore {
         && request.resource.data.language is string
         && request.resource.data.language.size() > 0 && request.resource.data.language.size() <= 40;
       allow delete: if false;
+    }
+
+    // ---------- הגדרות מחלקה: תקרות תגמול ויעדים ----------
+    // כל מי שבמחלקה קורא (התקרות מוצגות בטופס); רק approveRewards משנה (האפיון §6.1)
+    match /settings/{domain} {
+      allow read: if isMember() && domain in me().domains;
+      allow write: if isMember() && hasPerm('approveRewards') && domain in me().domains
+        && request.resource.data.keys().hasOnly(['rewardCaps', 'targets', 'updatedAt', 'updatedBy'])
+        && validRewards(request.resource.data.rewardCaps)
+        && request.resource.data.targets is map
+        && request.resource.data.targets.keys().hasOnly(['monthlyLeads', 'quarterlyConversions'])
+        && request.resource.data.targets.monthlyLeads is int && request.resource.data.targets.monthlyLeads >= 0
+        && request.resource.data.targets.quarterlyConversions is int && request.resource.data.targets.quarterlyConversions >= 0
+        && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
     }
 
     // כל השאר נעול עד שהשלבים הבאים יפתחו אותו במפורש

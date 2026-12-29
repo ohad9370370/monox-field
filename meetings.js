@@ -21,13 +21,16 @@ export function meetingsHtml(list, domain) {
       <strong>${esc(m.date)}</strong> · ${esc(OUTCOMES[m.outcome] || '')}
       ${m.stageAfter !== m.stageBefore ? ` · <span>${esc(stageLabel(m.stageBefore, domain))} ← ${esc(stageLabel(m.stageAfter, domain))}</span>` : ''}
       <span class="muted"> · תיעד/ה: ${esc(m.loggedByName || '')}</span>
+      ${m.accompaniedBy?.length ? `<span class="muted"> · הצטרפו: ${esc(m.accompaniedBy.map((a) => a.name).join(', '))}</span>` : ''}
       ${m.participants?.length ? `<br><span class="muted">עם: ${esc(m.participants.map((p) => p.name).join(', '))}</span>` : ''}
       <p class="notes">${esc(m.notes)}</p>
       ${m.helpNeeded ? `<p role="note"><strong>צריך עזרה:</strong> ${esc(m.helpWhat)}</p>` : ''}
     </li>`).join('')}</ul>`;
 }
 
-export function drawMeetingForm(root, c, me, done) {
+// agents: אנשי שטח שאפשר לסמן כמצטרפים (בלי המוביל ובלי מי שמתעד)
+export function drawMeetingForm(root, c, me, done, agents = []) {
+  const others = agents.filter((a) => a.uid !== me.uid && a.uid !== c.agentUid);
   const today = todayIso();
   const na = c.nextAction || {};
   root.innerHTML = `
@@ -41,6 +44,9 @@ export function drawMeetingForm(root, c, me, done) {
       <label>סיכום <textarea name="notes" rows="4" maxlength="5000" required></textarea></label>
       ${(c.contacts || []).length ? `<fieldset><legend>עם מי נפגשנו</legend>${c.contacts.map((p) => `
         <label class="check"><input type="checkbox" name="participant" value="${esc(p.id)}"> ${esc(p.name)}${p.role ? ` <span class="muted">· ${esc(p.role)}</span>` : ''}</label>`).join('')}
+      </fieldset>` : ''}
+      ${others.length ? `<fieldset><legend>מי מהצוות הצטרף</legend>${others.map((a) => `
+        <label class="check"><input type="checkbox" name="accompanied" value="${esc(a.uid)}" data-name="${esc(a.name)}"> ${esc(a.name)}</label>`).join('')}
       </fieldset>` : ''}
       <label>שלב אחרי הפגישה
         <select name="stage">${manualStages(c.stage).map((s) => `<option value="${esc(s)}" ${s === c.stage ? 'selected' : ''}>${esc(s)}. ${esc(stageLabel(s, c.domain))}</option>`).join('')}</select>
@@ -95,6 +101,8 @@ async function save(form, c, me, today, done) {
     loggedBy: me.uid, loggedByName: me.name || '',
     leadAgentUid: c.agentUid || '', leadAgentName: c.agentName || '',
     participants: (c.contacts || []).filter((p) => picked.has(p.id)).map((p) => ({ contactId: p.id, name: p.name, role: p.role || '' })),
+    // ליווי נספר בביצועים בנפרד מהובלה (האפיון §5.3)
+    accompaniedBy: [...form.querySelectorAll('[name=accompanied]:checked')].map((i) => ({ uid: i.value, name: i.dataset.name })),
     stageBefore: c.stage,
     createdAt: serverTimestamp(),
   });

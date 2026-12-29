@@ -553,3 +553,100 @@ export function validateClose(f) {
   if ((f.landingNotes || '').length > 2000) return 'ההערות ארוכות מדי';
   return '';
 }
+
+// ---------- ביצועים (האפיון §9.4) ----------
+// תאריך של יום מתוך מחרוזת או Timestamp של Firestore
+export function isoDay(v) {
+  if (!v) return '';
+  if (typeof v === 'string') return v.slice(0, 10);
+  return v.seconds ? new Date(v.seconds * 1000).toLocaleDateString('sv-SE') : '';
+}
+
+export function periodRange(mode, today) {
+  if (mode === 'week') return weekRange(today);
+  const [y, m] = today.split('-').map(Number);
+  const first = mode === 'quarter' ? Math.floor((m - 1) / 3) * 3 + 1 : m;
+  const last = mode === 'quarter' ? first + 2 : m;
+  const pad = (n) => String(n).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(y, last, 0)).getUTCDate();
+  return { start: `${y}-${pad(first)}-01`, end: `${y}-${pad(last)}-${pad(lastDay)}` };
+}
+
+// דוח לאיש שטח אחד בתקופה. מקבל את הנתונים במפורש — בלי מצב גלובלי
+export function agentReport(uid, range, { companies, meetings, events, today }) {
+  const inRange = (d) => d >= range.start && d <= range.end;
+  const led = meetings.filter((m) => m.leadAgentUid === uid && inRange(m.date));
+  const landings = events.filter((e) => e.agentUid === uid && e.status === 'completed' && inRange(e.date));
+  const signed = landings.reduce((s, e) => s + (Number(e.signedTotal) || 0), 0);
+  const arrived = landings.reduce((s, e) => s + (Number(e.arrived) || 0), 0);
+  const mine = companies.filter((c) => c.agentUid === uid);
+  return {
+    led: led.length,
+    accompanied: meetings.filter((m) => inRange(m.date) && (m.accompaniedBy || []).some((a) => a.uid === uid)).length,
+    advances: led.filter((m) => m.stageAfter > m.stageBefore).length,
+    landings: landings.length, signed, arrived,
+    rate: arrived ? Math.round((signed / arrived) * 100) : null,
+    // תאגיד שהיה פעיל לפני המערכת אין לו convertedAt — לא נספר כהמרה
+    converted: mine.filter((c) => c.stage === 7 && c.convertedAt && inRange(c.convertedAt)),
+    // תאגידים מיובאים (legacy) אינם לידים חדשים — תאריך היצירה שלהם הוא יום הייבוא
+    newLeads: mine.filter((c) => !c.legacy && inRange(isoDay(c.createdAt))).length,
+    pipeline: mine.length,
+    stuck: mine.filter((c) => ['stuck', 'overdue'].includes(companyFlag(c, today))),
+    helps: led.filter((m) => m.helpNeeded),
+  };
+}
+
+// אנשי השטח שמופיעים בנתונים. איש שטח לא קורא את רשימת המשתמשים, ולכן זה המקור
+export function knownAgents(companies, meetings, events) {
+  const map = new Map();
+  const add = (uid, name) => { if (uid && !map.has(uid)) map.set(uid, name || ''); };
+  companies.forEach((c) => add(c.agentUid, c.agentName));
+  meetings.forEach((m) => { add(m.leadAgentUid, m.leadAgentName); (m.accompaniedBy || []).forEach((a) => add(a.uid, a.name)); });
+  events.forEach((e) => add(e.agentUid, e.agentName));
+  return [...map].map(([uid, name]) => ({ uid, name })).sort((a, b) => a.name.localeCompare(b.name, 'he'));
+}
+
+// ---------- תנאי תגמול (האפיון §8.3) ----------
+// מה שהסכמנו לתת לתאגיד. התקרות חלות על מי שאין לו approveRewards
+export const REWARD_PARTS = [
+  { key: 'salary', label: 'העברת שכר', unit: '₪ לעובד', std: 5, step: 1 },
+  { key: 'topup', label: 'טעינת סלולר', unit: '₪ לעובד', std: 10, step: 1 },
+  { key: 'transferPct', label: 'העברות לחו״ל', unit: '% מסך ההעברות', std: 0.3, step: 0.1 },
+];
+export const DEFAULT_REWARD_CAPS = { salary: 5, topup: 10, transferPct: 0.4 };
+
+export function capsFor(settings) {
+  return { ...DEFAULT_REWARD_CAPS, ...(settings?.rewardCaps || {}) };
+}
+
+export function rewardOverCap(proposed, caps) {
+  return REWARD_PARTS.filter((p) => Number(proposed[p.key]) > Number(caps[p.key])).map((p) => p.key);
+}
+
+// היעדר תנאים קודמים אינו העלאה — זו הזנה ראשונה
+export function rewardIsIncrease(current, proposed) {
+  if (!current) return false;
+  return REWARD_PARTS.some((p) => Number(proposed[p.key]) > (Number(current[p.key]) || 0));
+}
+
+export function rewardSubmitOutcome(current, proposed, canApprove, caps) {
+  if (canApprove) return { action: 'apply' };
+  const over = rewardOverCap(proposed, caps);
+  if (over.length) return { action: 'blocked', fields: over };
+  return { action: rewardIsIncrease(current, proposed) ? 'request' : 'apply' };
+}
+
+export function validateRewards(r) {
+  const ok = (v, max) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max;
+  if (!ok(r.salary, 1000) || !ok(r.topup, 1000)) return 'סכום לעובד: מספר בין 0 ל-1000';
+  if (!ok(r.transferPct, 10)) return 'אחוז העברות: מספר בין 0 ל-10';
+  return '';
+}
+
+export function validateSettings(s) {
+  const err = validateRewards(s.rewardCaps);
+  if (err) return err;
+  const t = s.targets;
+  if (![t.monthlyLeads, t.quarterlyConversions].every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)) return 'יעד: מספר שלם (0 = אין יעד)';
+  return '';
+}

@@ -1,6 +1,6 @@
 // גיבוי ידני: מוריד קובץ JSON עם כל מה שהמנהל רשאי לקרוא.
 // ponytail: גיבוי ידני עד שלב 9 — שם גיבוי אוטומטי של Firestore (דורש Blaze).
-import { collection, getDocs, query, where } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { collection, getDocs, getDoc, doc, query, where } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { db } from './firebase.js';
 
 export async function downloadBackup(me) {
@@ -15,6 +15,7 @@ export async function downloadBackup(me) {
     events: await read(query(collection(db, 'events'), where('domain', 'in', me.domains))),
     signers: await read(collection(db, 'signers')),
     translators: await read(collection(db, 'translators')),
+    settings: (await Promise.all(me.domains.map((d) => getDoc(doc(db, 'settings', d))))).filter((s) => s.exists()).map((s) => ({ id: s.id, ...s.data() })),
     auditLog: await read(collection(db, 'auditLog')),
   };
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });

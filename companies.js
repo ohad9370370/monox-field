@@ -9,9 +9,12 @@ import {
   companyFlag, FLAGS, HEALTH, manualStages, todayIso, ACTIVE_STAGES,
   USER_PROFILES, WEEKLY_MEETING_TARGET, meetingsInWeek, byUrgency,
   hasSigning, SIGNING, coverageWindow, landingGaps, scoreboard, companyScore, valueTier, scoreVerdict, VALUE_TIERS,
+  knownAgents, capsFor,
 } from './core.js';
 import { eventRow, eventCardHtml, drawEventForm, drawCloseForm, cancelEvent, scoreHtml } from './events.js';
 import { resourcesHtml, drawResourceForm } from './resources.js';
+import { rewardsHtml, drawRewardForm, resolveReward } from './rewards.js';
+import { performanceHtml, drawSettingsForm } from './performance.js';
 import { db, commit } from './firebase.js';
 import { loadMeetings, meetingsHtml, drawMeetingForm } from './meetings.js';
 
@@ -26,14 +29,15 @@ let all = [];        // תאגידים שלא נמחקו, בתחום המחלק�
 let loaded = false;
 let loadError = '';
 let unsub = null;
-let mine = null;     // הפגישות שאני מוביל (לטבעת השבועית); 'error' אם הטעינה נכשלה
+let mine = null;     // כל הפגישות במחלקות שלי (טבעת שבועית, ביצועים); 'error' אם הטעינה נכשלה
+let settings = {};   // הגדרות לכל מחלקה: תקרות תגמול ויעדים
 let unsubMine = null;
 let events = [];     // נחיתות בתחום המחלקות שיש בהן החתמה
 let signers = [];
 let translators = [];
 let unsubMore = [];  // נחיתות, מחתימים, מתורגמנים
 let home = 'list';   // 'today' | 'list' | 'landings' | 'resources' — לאן "חזרה" מחזירה
-const FORMS = ['form', 'meeting', 'eventForm', 'closeForm', 'resForm'];
+const FORMS = ['form', 'meeting', 'eventForm', 'closeForm', 'resForm', 'rewardForm', 'settingsForm'];
 let view = { name: 'list', q: '', id: null, all: false, poolQ: '' };
 
 export function showCompanies(root, me, tab = home) {
@@ -49,7 +53,7 @@ export function hideCompanies() { ctx = null; }
 export function stopCompanies() {
   unsub?.(); unsubMine?.(); unsubMore.forEach((u) => u());
   unsub = null; unsubMine = null; unsubMore = []; mine = null; ctx = null; all = []; loaded = false;
-  events = []; signers = []; translators = [];
+  events = []; signers = []; translators = []; settings = {};
   view = { name: 'list', q: '', id: null, all: false, poolQ: '' };
 }
 
@@ -67,12 +71,16 @@ function subscribe() {
     loadError = err.code || err.message;
     if (ctx) draw();
   });
-  // ponytail: כל הפגישות שלי, מסונן לשבוע בלקוח. כשיהיו מאות — סינון תאריך בשאילתה + אינדקס מורכב
-  const qm = query(collection(db, 'meetings'), where('leadAgentUid', '==', ctx.me.uid), where('domain', 'in', domains));
+  // ponytail: כל הפגישות במחלקה, מסונן לתקופה בלקוח. באלפים — סינון תאריך בשאילתה + אינדקס מורכב
+  const qm = query(collection(db, 'meetings'), where('domain', 'in', domains));
   unsubMine = onSnapshot(qm, (snap) => {
     mine = snap.docs.map((d) => d.data());
-    if (view.name === 'today') redraw();
+    if (view.name === 'today' || view.name === 'performance') redraw();
   }, () => { mine = 'error'; if (view.name === 'today') redraw(); });
+  for (const d of domains) {
+    unsubMore.push(onSnapshot(doc(db, 'settings', d), (snap) => { settings[d] = snap.exists() ? snap.data() : null; redraw(); },
+      (err) => console.warn('settings', err.code)));
+  }
 
   // ponytail: כל הנחיתות במחלקה, בזמן אמת — מזה מחושבים הניקוד והכיסוי. באלפים: חלון תאריכים + ניקוד שמור
   const signing = domains.filter(hasSigning);
@@ -127,6 +135,7 @@ function draw() {
   if (view.name === 'today') return drawToday();
   if (view.name === 'landings') return drawLandings();
   if (view.name === 'resources') return drawResources();
+  if (view.name === 'performance') return drawPerformance();
   drawList();
 }
 
@@ -151,6 +160,24 @@ function drawLandings() {
 function drawEvent(ev) {
   ctx.root.onclick = onClick;
   ctx.root.innerHTML = eventCardHtml(ev, { me: ctx.me, signers, translators, today: todayIso() });
+}
+
+function drawPerformance() {
+  const { root, me } = ctx;
+  root.onclick = onClick;
+  if (mine === null || !loaded) { root.innerHTML = '<p class="muted" role="status">טוען…</p>'; return; }
+  // כמו liveEvents: פגישה בתאגיד שנמחק לא נספרת
+  const live = new Set(all.map((c) => c.id));
+  const meetingsList = mine === 'error' ? [] : mine.filter((m) => live.has(m.companyId));
+  const evs = liveEvents();
+  root.innerHTML = performanceHtml({
+    mode: view.perfMode || 'week', today: todayIso(),
+    agents: knownAgents(all, meetingsList, evs),
+    data: { companies: all, meetings: meetingsList, events: evs, today: todayIso() },
+    settings, domains: me.domains || [],
+    pending: can('approveRewards', me) ? all.filter((c) => c.rewardRequest) : [],
+    canSettings: can('approveRewards', me),
+  });
 }
 
 function drawResources() {
@@ -342,9 +369,10 @@ function drawCard(c) {
         ${scoreHtml(sc, valueTier(sc), scoreVerdict(sc, c.domain), VALUE_TIERS[valueTier(sc)], c)}
         ${mineEvents.length ? `<ul class="list">${mineEvents.map((e) => eventRow(e, today, false)).join('')}</ul>` : ''}
         ${can('createLandings', me) ? `<div class="bar"><button type="button" class="secondary" data-act="newEvent">${esc(SIGNING[c.domain].label)} חדשה</button></div>` : ''}` : ''}
+      ${rewardsHtml(c, me, capsFor(settings[c.domain]))}
       <h2>פגישות</h2>
       <div id="meetings">${meetingsHtml(meetings.list, c.domain)}</div>
-      <p id="msg" role="alert"></p>
+      <p id="msg" role="alert" class="ok">${flashHtml()}</p>
       <div class="bar">
         ${editable ? '<button type="button" data-act="meeting">תיעוד פגישה</button><button type="button" class="secondary" data-act="edit">עריכה</button>' : ''}
         ${canClaimCompany(c, me) ? '<button type="button" data-act="claim">לקחת בעלות</button>' : ''}
@@ -516,7 +544,12 @@ async function quickUpdate(c, fields, action, changes) {
 }
 
 // הודעה בשורת ההודעות של המסך הפתוח (בכרטיס). ברשימות אין שורה כזו — שם התראה
+// ההודעה האחרונה שורדת כמה שניות: עדכון חי מהשרת מצייר את הכרטיס מחדש מיד אחרי השמירה
+let flash = null;
+const flashHtml = () => (flash && Date.now() - flash.at < 6000 ? esc(flash.text) : '');
+
 function notify(text, error = false) {
+  flash = error ? null : { text, at: Date.now() };
   const m = document.getElementById('msg');
   if (!m) { alert(text); return; }
   m.textContent = text;
@@ -543,7 +576,7 @@ function onClick(e) {
       view = { ...view, name: 'card', id: c.id };
       draw();
       if (queued) notify(QUEUED);
-    });
+    }, knownAgents(all, mine === 'error' || !mine ? [] : mine, events));
   }
   if (act === 'cancel') { view = { ...view, name: view.id ? 'card' : home }; draw(); }
   if (act === 'event') { view = { ...view, ret: { name: view.name, id: view.id }, name: 'event', id: b.dataset.id }; draw(); window.scrollTo(0, 0); }
@@ -575,6 +608,35 @@ function onClick(e) {
     if (ev && confirm(`לבטל את הנחיתה של ${ev.companyName} ב-${ev.date}? היא תישאר ברשומות כמבוטלת.`)) {
       cancelEvent(ev, me).then((queued) => { if (queued) notify(QUEUED); },
         (e2) => notify(e2.code === 'permission-denied' ? 'אין הרשאה לבטל' : 'הביטול נכשל. נסו שוב', true));
+    }
+  }
+  if (act === 'perfMode') { view.perfMode = b.dataset.mode; draw(); }
+  if (act === 'settings') {
+    view = { ...view, name: 'settingsForm' };
+    drawSettingsForm(ctx.root, me, settings, (saved, queued) => {
+      view = { ...view, name: 'performance' };
+      draw();
+      if (queued) alert(QUEUED);
+    });
+  }
+  if (act === 'rewardEdit') {
+    const c = current();
+    if (!c) return;
+    view = { ...view, name: 'rewardForm' };
+    drawRewardForm(ctx.root, c, me, capsFor(settings[c.domain]), (saved, queued, action) => {
+      view = { ...view, name: 'card', id: c.id };
+      draw();
+      if (queued) notify(QUEUED);
+      else if (action === 'request') notify('ההעלאה נשלחה לאישור.');
+    });
+  }
+  if (act === 'rewardApprove' || act === 'rewardReject' || act === 'rewardWithdraw') {
+    const c = current();
+    const kind = { rewardApprove: 'approve', rewardReject: 'reject', rewardWithdraw: 'withdraw' }[act];
+    const ask = { approve: 'לאשר את התנאים המבוקשים?', reject: 'לדחות את הבקשה? התנאים הקיימים יישארו.', withdraw: 'לבטל את הבקשה?' }[kind];
+    if (c?.rewardRequest && confirm(ask)) {
+      resolveReward(c, me, kind).then((queued) => { if (queued) notify(QUEUED); },
+        (e2) => notify(e2.code === 'permission-denied' ? 'אין הרשאה לפעולה הזו' : 'הפעולה נכשלה. נסו שוב', true));
     }
   }
   if (act === 'resNew' || act === 'resEdit') {

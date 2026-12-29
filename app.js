@@ -94,6 +94,7 @@ function renderHome(user) {
         ${can('viewSchedule', user) ? '<button type="button" class="secondary" id="today">היום שלי</button>' : ''}
         <button type="button" class="secondary" id="companies">תאגידים</button>
         ${(user.domains || []).some(hasSigning) ? '<button type="button" class="secondary" id="landings">נחיתות</button>' : ''}
+        ${can('viewPerformance', user) ? '<button type="button" class="secondary" id="performance">ביצועים</button>' : ''}
         ${can('manageResources', user) ? '<button type="button" class="secondary" id="resources">מחתימים ומתורגמנים</button>' : ''}
         ${can('manageUsers', user) ? '<button type="button" class="secondary" id="users">ניהול משתמשים</button><button type="button" class="secondary" id="backup">גיבוי</button>' : ''}
         ${logoutButton()}
@@ -109,6 +110,7 @@ function renderHome(user) {
   document.getElementById('companies').addEventListener('click', () => showCompanies(view, user, 'list'));
   document.getElementById('landings')?.addEventListener('click', () => showCompanies(view, user, 'landings'));
   document.getElementById('resources')?.addEventListener('click', () => showCompanies(view, user, 'resources'));
+  document.getElementById('performance')?.addEventListener('click', () => showCompanies(view, user, 'performance'));
   document.getElementById('users')?.addEventListener('click', () => {
     hideCompanies();
     renderUsers(view, user, () => showCompanies(view, user));

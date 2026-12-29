@@ -415,3 +415,96 @@ test('validateClose: אי אפשר להחתים יותר ממי שהגיע', () 
   assert.notEqual(validateClose({ arrived: -1, signerResults: [] }), '');
   assert.notEqual(validateClose({ arrived: 5, signerResults: [{ signerId: 'a', signed: 1.5 }] }), '');
 });
+
+// ---------- שלב 6: ביצועים, יעדים, תגמולים ----------
+import {
+  periodRange, agentReport, knownAgents, isoDay,
+  DEFAULT_REWARD_CAPS, capsFor, rewardOverCap, rewardIsIncrease, rewardSubmitOutcome, validateRewards, validateSettings,
+} from './core.js';
+
+test('periodRange: שבוע, חודש, רבעון', () => {
+  assert.deepEqual(periodRange('week', '2026-12-29'), { start: '2026-12-27', end: '2027-01-02' });
+  assert.deepEqual(periodRange('month', '2026-12-29'), { start: '2026-12-01', end: '2026-12-31' });
+  assert.deepEqual(periodRange('month', '2027-02-10'), { start: '2027-02-01', end: '2027-02-28' });
+  assert.deepEqual(periodRange('quarter', '2026-12-29'), { start: '2026-10-01', end: '2026-12-31' });
+  assert.deepEqual(periodRange('quarter', '2027-01-01'), { start: '2027-01-01', end: '2027-03-31' });
+});
+
+test('isoDay: מחרוזת, Timestamp של Firestore, או כלום', () => {
+  assert.equal(isoDay('2026-12-29T10:00:00Z'), '2026-12-29');
+  assert.equal(isoDay({ seconds: Date.parse('2026-12-29T10:00:00Z') / 1000 }), '2026-12-29');
+  assert.equal(isoDay(null), '');
+});
+
+test('agentReport: מה שהוביל, מה שליווה, נחיתות, המרות, לידים חדשים', () => {
+  const R = { start: '2026-12-01', end: '2026-12-31' };
+  const data = {
+    today: '2026-12-29',
+    companies: [
+      { id: 'c1', agentUid: 'a', stage: 7, convertedAt: '2026-12-10', createdAt: '2026-11-01' },
+      { id: 'c2', agentUid: 'a', stage: 3, createdAt: '2026-12-05' },                       // ליד חדש, תקוע
+      { id: 'c3', agentUid: 'a', stage: 1, createdAt: '2026-12-27', legacy: '{}' },         // מיובא — לא ליד חדש
+      { id: 'c4', agentUid: 'b', stage: 7, convertedAt: '2026-12-11' },
+      { id: 'c5', agentUid: 'a', stage: 7 },                                                // פעיל מלפני המערכת
+    ],
+    meetings: [
+      { leadAgentUid: 'a', date: '2026-12-02', stageBefore: 2, stageAfter: 3, companyId: 'c2' },
+      { leadAgentUid: 'a', date: '2026-12-03', stageBefore: 3, stageAfter: 3, helpNeeded: true, helpWhat: 'מחיר', companyId: 'c2' },
+      { leadAgentUid: 'a', date: '2026-11-30', stageBefore: 1, stageAfter: 2 },             // מחוץ לתקופה
+      { leadAgentUid: 'b', date: '2026-12-04', stageBefore: 1, stageAfter: 1, accompaniedBy: [{ uid: 'a', name: 'א' }] },
+    ],
+    events: [
+      { agentUid: 'a', status: 'completed', date: '2026-12-10', arrived: 10, signedTotal: 8 },
+      { agentUid: 'a', status: 'scheduled', date: '2026-12-30' },
+      { agentUid: 'b', status: 'completed', date: '2026-12-10', arrived: 10, signedTotal: 10 },
+    ],
+  };
+  const r = agentReport('a', R, data);
+  assert.equal(r.led, 2);
+  assert.equal(r.accompanied, 1);
+  assert.equal(r.advances, 1);
+  assert.equal(r.landings, 1);
+  assert.equal(r.signed, 8);
+  assert.equal(r.rate, 80);
+  assert.deepEqual(r.converted.map((c) => c.id), ['c1']);
+  assert.equal(r.newLeads, 1);
+  assert.equal(r.pipeline, 4);
+  assert.deepEqual(r.stuck.map((c) => c.id), ['c2']);
+  assert.equal(r.helps.length, 1);
+});
+
+test('knownAgents: מכל המקורות, בלי ריקים ובלי כפולים', () => {
+  const list = knownAgents(
+    [{ agentUid: 'a', agentName: 'אורי' }, { agentUid: '', agentName: '' }, { agentUid: 'a', agentName: 'אורי' }],
+    [{ leadAgentUid: 'b', leadAgentName: 'בני', accompaniedBy: [{ uid: 'c', name: 'גלי' }] }],
+    [{ agentUid: 'b', agentName: 'בני' }],
+  );
+  assert.deepEqual(list, [{ uid: 'a', name: 'אורי' }, { uid: 'b', name: 'בני' }, { uid: 'c', name: 'גלי' }]);
+});
+
+test('capsFor: ברירת מחדל כשאין הגדרה, וערך שמור גובר', () => {
+  assert.deepEqual(capsFor(null), DEFAULT_REWARD_CAPS);
+  assert.deepEqual(capsFor({ rewardCaps: { salary: 7 } }), { salary: 7, topup: 10, transferPct: 0.4 });
+});
+
+test('rewardSubmitOutcome: חוסם מעל תקרה, מעכב העלאה, מאשר הורדה והזנה ראשונה', () => {
+  const caps = DEFAULT_REWARD_CAPS;
+  const cur = { salary: 4, topup: 8, transferPct: 0.3 };
+  assert.deepEqual(rewardOverCap({ salary: 6, topup: 10, transferPct: 0.5 }, caps), ['salary', 'transferPct']);
+  assert.equal(rewardIsIncrease(null, { salary: 5, topup: 10, transferPct: 0.3 }), false);
+  assert.equal(rewardIsIncrease(cur, { salary: 5, topup: 8, transferPct: 0.3 }), true);
+  assert.deepEqual(rewardSubmitOutcome(cur, { salary: 6, topup: 8, transferPct: 0.3 }, false, caps), { action: 'blocked', fields: ['salary'] });
+  assert.deepEqual(rewardSubmitOutcome(cur, { salary: 5, topup: 8, transferPct: 0.3 }, false, caps), { action: 'request' });
+  assert.deepEqual(rewardSubmitOutcome(cur, { salary: 3, topup: 8, transferPct: 0.3 }, false, caps), { action: 'apply' });
+  assert.deepEqual(rewardSubmitOutcome(null, { salary: 5, topup: 10, transferPct: 0.4 }, false, caps), { action: 'apply' });
+  assert.deepEqual(rewardSubmitOutcome(cur, { salary: 20, topup: 8, transferPct: 0.3 }, true, caps), { action: 'apply' }); // מאשר — בלי תקרה
+});
+
+test('validateRewards ו-validateSettings', () => {
+  assert.equal(validateRewards({ salary: 5, topup: 10, transferPct: 0.3 }), '');
+  assert.notEqual(validateRewards({ salary: -1, topup: 10, transferPct: 0.3 }), '');
+  assert.notEqual(validateRewards({ salary: NaN, topup: 10, transferPct: 0.3 }), '');
+  assert.notEqual(validateRewards({ salary: 5, topup: 10, transferPct: 11 }), '');
+  assert.equal(validateSettings({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { monthlyLeads: 8, quarterlyConversions: 0 } }), '');
+  assert.notEqual(validateSettings({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { monthlyLeads: 2.5, quarterlyConversions: 0 } }), '');
+});
