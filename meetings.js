@@ -4,6 +4,7 @@
 import { collection, query, where, getDocs, doc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { esc, stageLabel, manualStages, validateMeeting, todayIso, OUTCOMES, ACTIVE_STAGES } from './core.js';
 import { db, commit } from './firebase.js';
+import { dayHtml } from './i18n.js';
 
 // התיחום למחלקה חייב להופיע בשאילתה — החוקים דורשים אותו
 export async function loadMeetings(c) {
@@ -18,7 +19,7 @@ export function meetingsHtml(list, domain) {
   if (!list.length) return '<p class="muted">עוד לא תועדו פגישות.</p>';
   return `<ul class="contacts">${list.map((m) => `
     <li>
-      <strong>${esc(m.date)}</strong> · ${esc(OUTCOMES[m.outcome] || '')}
+      <strong>${dayHtml(m.date)}</strong> · ${esc(OUTCOMES[m.outcome] || '')}
       ${m.stageAfter !== m.stageBefore ? ` · <span>${esc(stageLabel(m.stageBefore, domain))} ← ${esc(stageLabel(m.stageAfter, domain))}</span>` : ''}
       <span class="muted"> · תיעד/ה: ${esc(m.loggedByName || '')}</span>
       ${m.accompaniedBy?.length ? `<span class="muted"> · הצטרפו: ${esc(m.accompaniedBy.map((a) => a.name).join(', '))}</span>` : ''}

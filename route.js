@@ -14,16 +14,17 @@ export function startRoute(ids) {
 // OX Agent: [javascript-xss-prevention] כל ערך מהמסד עובר esc() לפני innerHTML
 export function drawRoute(root, companies, me) {
   const r = st.result;
+  // מה שהוקלד נשמר בזיכרון המסך — סימון תאגיד לא מוחק אותו
+  st.from ??= localStorage.getItem(KEY.from) || ROUTE_DEFAULT_FROM;
+  st.to ??= localStorage.getItem(KEY.to) || '';
+  const bar = () => `<button type="button" data-rt="build" ${st.picked.size ? '' : 'disabled'}>בנה מסלול${st.picked.size ? ` (${esc(st.picked.size)})` : ''}</button>
+        ${st.picked.size ? '<button type="button" class="secondary" data-rt="clear">נקה סימון</button>' : ''}`;
   root.innerHTML = `
-    <h1>תכנון מסלול</h1>
     <p class="muted">סמנו את התאגידים שאתם מגיעים אליהם, ותקבלו סדר נסיעה. הסדר לפי היישוב שבכתובת — שני תאגידים באותה עיר הם עצירה אחת.</p>
     <div class="card">
-      <label>יוצאים מ־ <input id="rtFrom" autocomplete="off" value="${esc(localStorage.getItem(KEY.from) || ROUTE_DEFAULT_FROM)}"></label>
-      <label>מסיימים ב־ <input id="rtTo" autocomplete="off" placeholder="ריק = חזרה לנקודת המוצא" value="${esc(localStorage.getItem(KEY.to) || '')}"></label>
-      <div class="bar">
-        <button type="button" data-rt="build" ${st.picked.size ? '' : 'disabled'}>בנה מסלול${st.picked.size ? ` (${esc(st.picked.size)})` : ''}</button>
-        ${st.picked.size ? '<button type="button" class="secondary" data-rt="clear">נקה סימון</button>' : ''}
-      </div>
+      <label>יוצאים מ־ <input id="rtFrom" autocomplete="off" value="${esc(st.from)}"></label>
+      <label>מסיימים ב־ <input id="rtTo" autocomplete="off" placeholder="ריק = חזרה לנקודת המוצא" value="${esc(st.to)}"></label>
+      <div class="bar" id="rtBar">${bar()}</div>
     </div>
     ${r?.error ? `<p role="alert" class="flag-overdue">${esc(r.error)} — נסו שם יישוב, למשל ${esc(ROUTE_DEFAULT_FROM)}.</p>` : ''}
     ${r && !r.error ? resultHtml(r) : ''}
@@ -44,12 +45,17 @@ export function drawRoute(root, companies, me) {
       || '<li class="muted">לא נמצאו תאגידים.</li>';
   };
   list();
-  root.oninput = (e) => { if (e.target.id === 'rtQ') { st.q = e.target.value; list(); } };
+  root.oninput = (e) => {
+    if (e.target.id === 'rtQ') { st.q = e.target.value; list(); }
+    if (e.target.id === 'rtFrom') st.from = e.target.value;
+    if (e.target.id === 'rtTo') st.to = e.target.value;
+  };
+  // סימון: רק הכפתור מתעדכן. הרשימה לא מסתדרת מחדש מתחת לאצבע, והפוקוס נשאר
   root.onchange = (e) => {
     const id = e.target.dataset.pick;
     if (!id) return;
     if (e.target.checked) st.picked.add(id); else st.picked.delete(id);
-    drawRoute(root, companies, me);
+    document.getElementById('rtBar').innerHTML = bar();
   };
   root.onclick = (e) => {
     const b = e.target.closest('[data-rt]');
@@ -57,7 +63,7 @@ export function drawRoute(root, companies, me) {
     if (b.dataset.rt === 'scope') st.scope = b.dataset.scope;
     if (b.dataset.rt === 'clear') { st.picked.clear(); st.result = null; }
     if (b.dataset.rt === 'build') {
-      const from = document.getElementById('rtFrom').value; const to = document.getElementById('rtTo').value;
+      const { from, to } = st;
       st.result = buildRoute(companies.filter((c) => st.picked.has(c.id)), from, to);
       if (!st.result.error) { localStorage.setItem(KEY.from, from); localStorage.setItem(KEY.to, to); }
     }

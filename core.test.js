@@ -212,7 +212,7 @@ test('companyFromDemo: שלב קיים נשמר; איש שטח לא מוכר →
 });
 
 // ---------- מסע התאגיד ----------
-import { companyFlag, manualStages, validateMeeting, todayIso } from './core.js';
+import { companyFlag, manualStages, validateMeeting, todayIso, formatDay } from './core.js';
 
 test('companyFlag: תקוע, באיחור, מוקפא, וערך לא מוכר', () => {
   const T = '2026-12-27';
@@ -260,6 +260,29 @@ test('todayIso: תאריך מקומי בפורמט YYYY-MM-DD', () => {
   // לפי שעון ישראל, לא לפי אזור הזמן של המכשיר: 23:30 UTC בחורף = 01:30 למחרת בישראל
   assert.equal(todayIso(new Date('2026-12-29T23:30:00Z')), '2026-12-30');
   assert.equal(todayIso(new Date('2026-07-01T20:59:00Z')), '2026-07-01');
+});
+
+test('calendarItems: בלי לוח סבב (מחלקה שאינה בנייה) — לא נופל', () => {
+  assert.deepEqual(calendarItems('a', '2026-01-01', '2026-01-31', { events: [], companies: [], meetings: [], plan: null }), []);
+});
+
+test('validateClose: "כמה הגיעו" ריק נדחה, לא נספר כ-0', () => {
+  assert.equal(validateClose({ arrived: NaN, signerResults: [], landingNotes: '' }), 'כמה הגיעו: מספר שלם');
+  assert.equal(validateClose({ arrived: 0, signerResults: [], landingNotes: '' }), '');
+});
+
+test('גבולות החוקים מוצגים בטופס', () => {
+  const contacts = Array.from({ length: 51 }, (_, i) => ({ name: 'א' + i }));
+  assert.equal(validateCompanyForm({ name: 'ת', sector: Object.keys(SECTORS)[0], domain: SECTORS[Object.keys(SECTORS)[0]].domain, contacts }), 'אפשר עד 50 אנשי קשר');
+});
+
+test('formatDay: תאריך קריא, שנה רק כשהיא אחרת', () => {
+  assert.equal(formatDay('2026-12-27', 'he-IL', { today: '2026-12-30' }), '27 בדצמבר');
+  assert.equal(formatDay('2027-01-02', 'he-IL', { today: '2026-12-30' }), '2 בינואר 2027');
+  assert.equal(formatDay('2026-12-27', 'he-IL', { weekday: true, today: '2026-12-30' }), 'יום ראשון, 27 בדצמבר');
+  assert.equal(formatDay('2026-12-27', 'en-GB', { today: '2026-12-30' }), '27 December');
+  assert.equal(formatDay('', 'he-IL'), '');
+  assert.equal(formatDay('לא תאריך', 'he-IL'), 'לא תאריך');
 });
 
 test('weekRange: שבוע ישראלי, ראשון עד שבת', () => {
@@ -570,6 +593,11 @@ test('calendarItems: נחיתות, פעולות, פגישות ותורנות —
   assert.equal(items[4].title, 'אלפא: להתקשר');
 });
 
+test('buildIcs: נחיתה ב-23:30 מסתיימת למחרת', () => {
+  const ics = buildIcs([{ date: '2026-12-31', time: '23:30', kind: 'landing', title: 'x', id: '1' }], '2026-12-01T00:00:00Z');
+  assert.match(ics, /DTEND;TZID=Asia\/Jerusalem:20270101T003000/);
+});
+
 test('buildIcs: יום שלם, שעה בשעון ישראל, ובריחת תווים', () => {
   const ics = buildIcs([
     { date: '2026-12-29', time: '', kind: 'action', title: 'אלפא, בע"מ; בדיקה', id: 'c1' },
@@ -619,7 +647,22 @@ test('cityClusters: לפחות 2, בלי רדומים, רק שלי', () => {
 });
 
 // ---------- שלב 7ב: שפות ----------
-import { translateText } from './i18n.js';
+import { translateText, buildTemplates } from './i18n.js';
+
+test('translateText: תבנית ספציפית לפני כללית, וקטעים אחרי "·"', () => {
+  const dict = {
+    '{0} מתוך {1}': { en: '{0} of {1}' },
+    '{0} מתוך {1} תאגידים': { en: '{0} of {1} companies' },
+    'תיעד/ה: {0}': { en: 'Logged by: {0}' },
+    'פעיל': { en: 'Active' },
+  };
+  const tpl = buildTemplates(dict);
+  assert.equal(translateText('12 מתוך 224 תאגידים', 'en', dict, tpl), '12 of 224 companies');
+  assert.equal(translateText('3 מתוך 4', 'en', dict, tpl), '3 of 4');
+  assert.equal(translateText('· תיעד/ה: דנה', 'en', dict, tpl), '· Logged by: דנה');
+  assert.equal(translateText('פעיל · תיעד/ה: דנה', 'en', dict, tpl), 'Active · Logged by: דנה');
+  assert.equal(translateText('2 מתוך 10 · פעיל', 'en', dict, tpl), '2 of 10 · Active'); // התבנית לא בולעת את הפריט הבא
+});
 
 test('translateText: מדויק, תבנית, ושמירת רווחים', () => {
   const dict = {
@@ -628,10 +671,7 @@ test('translateText: מדויק, תבנית, ושמירת רווחים', () => {
     'המתורגמן דובר {0} ולא את שפת {1}': { en: 'The translator speaks {0}, not the language of {1}' },
     'רוסית': { en: 'Russian' },
   };
-  const tpl = Object.keys(dict).filter((k) => k.includes('{0}')).map((k) => ({
-    key: k, order: [...k.matchAll(/\{(\d)\}/g)].map((m) => Number(m[1])),
-    re: new RegExp('^' + k.split(/\{\d\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+?)') + '$', 's'),
-  }));
+  const tpl = buildTemplates(dict);
   assert.equal(translateText('  תאגידים ', 'en', dict, tpl), '  Companies ');
   assert.equal(translateText('תאגידים', 'th', dict, tpl), 'บริษัท');
   assert.equal(translateText('חסרים 3 מחתימים', 'en', dict, tpl), '3 signers missing');
@@ -700,4 +740,33 @@ test('כל פעולה שנכתבת ליומן יש לה תווית', async () =>
   const src = readdirSync(dir).filter((f) => f.endsWith('.js') && !f.includes('test')).map((f) => readFileSync(new URL(f, dir), 'utf8')).join('\n');
   const used = new Set([...src.matchAll(/'((?:company|meeting|event|reward|settings|duty|user|backup)\.(?!js')[a-zA-Z]+)'/g)].map((m) => m[1]));
   for (const a of used) assert.ok(AUDIT_ACTIONS[a], `חסרה תווית: ${a}`);
+});
+
+// כל מודול שהאפליקציה טוענת חייב להיות ברשימת ההורדה המקבילה (index.html) ובמטמון הלא-מקוון (sw.js).
+// מודול שנשכח מ-sw.js = האפליקציה לא נפתחת בלי קליטה
+test('כל מודול נמצא ב-modulepreload וב-sw.js', async () => {
+  const fs = await import('node:fs');
+  const imported = new Set(['app.js']);
+  for (const f of fs.readdirSync('.').filter((f) => f.endsWith('.js') && !/test|^import|^sw/.test(f))) {
+    for (const m of fs.readFileSync(f, 'utf8').matchAll(/from '\.\/([\w-]+\.js)'/g)) imported.add(m[1]);
+  }
+  const html = fs.readFileSync('index.html', 'utf8');
+  const sw = fs.readFileSync('sw.js', 'utf8');
+  for (const m of imported) {
+    assert.ok(html.includes(`rel="modulepreload" href="${m}"`), `חסר ב-index.html: ${m}`);
+    assert.ok(sw.includes(`'${m}'`), `חסר ב-sw.js: ${m}`);
+  }
+});
+
+// תחביר: `node --check` על קובץ .js לא מזהה שגיאות במודולים (בלי package.json הוא לא יודע שזה מודול).
+// כאן כל קובץ נבדק כמודול. שגיאת תחביר בדפדפן = מסך לבן לכולם
+test('כל קבצי האפליקציה תקינים תחבירית כמודול', async () => {
+  const fs = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  for (const f of fs.readdirSync('.').filter((f) => f.endsWith('.js') && f !== 'sw.js')) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: fs.readFileSync(f), encoding: 'utf8' });
+    assert.equal(r.status, 0, `${f}: ${r.stderr.split('\n').slice(0, 4).join(' ')}`);
+  }
+  const sw = spawnSync(process.execPath, ['--check', 'sw.js'], { encoding: 'utf8' }); // sw.js הוא סקריפט רגיל
+  assert.equal(sw.status, 0, sw.stderr);
 });

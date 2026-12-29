@@ -21,7 +21,7 @@ export function rewardsHtml(c, me, caps) {
       ${req && can('approveRewards', me) ? '<button type="button" data-act="rewardApprove">אישור הבקשה</button><button type="button" class="danger" data-act="rewardReject">דחייה</button>' : ''}
       ${req && req.by === me.uid && canEditCompany(c, me) && !can('approveRewards', me) ? '<button type="button" class="secondary" data-act="rewardWithdraw">ביטול הבקשה</button>' : ''}
     </div>
-    ${!can('approveRewards', me) && mayEdit ? `<p class="muted">התקרה במחלקה: ${line(caps)}. העלאה מעל התנאים הקיימים נשלחת לאישור.</p>` : ''}`;
+    ${!can('approveRewards', me) && mayEdit ? `<p class="muted"><span>התקרה במחלקה:</span> ${line(caps)}. <span>העלאה מעל התנאים הקיימים נשלחת לאישור.</span></p>` : ''}`;
 }
 
 function audit(batch, me, action, c, changes) {

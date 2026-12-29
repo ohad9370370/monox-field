@@ -4,9 +4,10 @@
 import { collection, doc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   esc, can, SIGNING, signersNeededFor, landingGaps, translatorMatch, validateEvent, validateClose,
-  todayIso, stageLabel,
+  todayIso, stageLabel, diffFields,
 } from './core.js';
 import { db, commit } from './firebase.js';
+import { dayHtml } from './i18n.js';
 
 // OX Agent: [javascript-xss-prevention] כל ערך מהמסד עובר esc() לפני innerHTML
 
@@ -24,7 +25,7 @@ export function eventRow(ev, today, showCompany = true) {
   return `
     <li>
       <button type="button" class="card rowbtn" data-act="event" data-id="${esc(ev.id)}">
-        <strong><span dir="ltr">${esc(ev.date)}${ev.time ? ' ' + esc(ev.time) : ''}</span>${showCompany ? ' · ' + esc(ev.companyName) : ''}</strong>
+        <strong>${dayHtml(ev.date, { time: ev.time })}${showCompany ? ' · ' + esc(ev.companyName) : ''}</strong>
         <span class="muted">${esc(STATUS[ev.status] || '')} · ${esc(ev.workerCount || '?')} עובדים${ev.nationality ? ' · ' + esc(ev.nationality) : ''} · מחתימים ${esc((ev.signers || []).length)}/${esc(ev.signersNeeded)}</span>
         ${gaps.length ? `<span class="flag-overdue">${gaps.map(esc).join(' · ')}</span>` : (ev.status === 'scheduled' ? '<span class="ok">מכוסה</span>' : '')}
       </button>
@@ -41,7 +42,7 @@ export function eventCardHtml(ev, { me, signers, translators, today }) {
       <h1>${esc(label(ev.domain))} · ${esc(ev.companyName)}</h1>
       <p class="muted">${esc(STATUS[ev.status])}</p>
       ${gaps.length ? `<p role="note" class="flag-overdue"><strong>פערים:</strong> ${gaps.map(esc).join(' · ')}</p>` : ''}
-      ${row('מתי', `<span dir="ltr">${esc(ev.date)}${ev.time ? ' ' + esc(ev.time) : ''}</span>`)}
+      ${row('מתי', dayHtml(ev.date, { time: ev.time }))}
       ${row('מנהל', esc(ev.agentName || 'אין'))}
       ${row('עובדים', esc(ev.workerCount || 'לא ידוע'))}
       ${row('לאום', esc(ev.nationality))}
@@ -60,7 +61,7 @@ export function eventCardHtml(ev, { me, signers, translators, today }) {
       <p id="msg" role="alert"></p>
       <div class="bar">
         ${open && can('closeLandings', me) && ev.date <= today ? '<button type="button" data-act="closeEvent">דיווח סיום</button>' : ''}
-        ${open && can('createLandings', me) ? '<button type="button" class="secondary" data-act="editEvent">עריכה</button><button type="button" class="danger" data-act="cancelEvent">ביטול הנחיתה</button>' : ''}
+        ${open && can('createLandings', me) ? `<button type="button" class="secondary" data-act="editEvent">עריכה</button><button type="button" class="danger" data-act="cancelEvent">ביטול ה${esc(label(ev.domain))}</button>` : ''}
       </div>
     </article>`;
 }
@@ -79,12 +80,15 @@ export function drawEventForm(root, ev, { me, companies, signers, translators, c
   const isNew = !ev;
   const e = ev || { companyId: companyId || '', date: today, time: '', workerCount: 0, nationality: '', flightNumber: '', contactPerson: '', signers: [], translator: null, notes: '' };
   const choosable = companies.filter((c) => SIGNING[c.domain] && (me.domains || []).includes(c.domain));
+  // כותרת: "נחיתה" בבנייה, "החתמה" בחקלאות — לפי התאגיד, או המחלקה היחידה של המשתמש
+  const mySigning = (me.domains || []).filter((d) => SIGNING[d]);
+  const formDomain = companies.find((c) => c.id === e.companyId)?.domain || e.domain || (mySigning.length === 1 ? mySigning[0] : 'building');
   const override = can('overrideStaffing', me);
   const activeSigners = signers.filter((s) => s.active || e.signers.includes(s.id));
   const activeTr = translators.filter((t) => t.active || t.id === e.translator?.translatorId);
   root.innerHTML = `
     <form id="eventForm" class="card" novalidate>
-      <h1>${isNew ? 'נחיתה חדשה' : 'עריכת נחיתה'}</h1>
+      <h1>${isNew ? `${esc(label(formDomain))} חדשה` : `עריכת ${esc(label(formDomain))}`}</h1>
       ${isNew ? `<label>תאגיד
         <input name="company" list="companyList" autocomplete="off" value="${esc(choosable.find((c) => c.id === e.companyId)?.name || '')}" required>
         <datalist id="companyList">${choosable.map((c) => `<option value="${esc(c.name)}"></option>`).join('')}</datalist>
@@ -172,8 +176,7 @@ async function saveEvent(form, e, isNew, c, { me, translators, today, override }
   } else {
     ref = doc(db, 'events', e.id);
     batch.update(ref, { ...f, ...stamp });
-    changes = Object.fromEntries(Object.keys(f).filter((k) => JSON.stringify(f[k]) !== JSON.stringify(e[k]))
-      .map((k) => [k, { from: e[k] ?? null, to: f[k] }]));
+    changes = diffFields(e, f, Object.keys(f));
   }
   audit(batch, me, isNew ? 'event.create' : 'event.update', { id: ref.id, companyName: c.name, domain: c.domain }, changes);
   let queued;
@@ -201,7 +204,7 @@ export function drawCloseForm(root, ev, { me, signers }, done) {
   root.innerHTML = `
     <form id="closeForm" class="card" novalidate>
       <h1>דיווח סיום</h1>
-      <p class="muted">${esc(ev.companyName)} · <span dir="ltr">${esc(ev.date)}</span> · צפויים ${esc(ev.workerCount || '?')}</p>
+      <p class="muted">${esc(ev.companyName)} · ${dayHtml(ev.date)} · צפויים ${esc(ev.workerCount || '?')}</p>
       <label>כמה עובדים הגיעו <input name="arrived" type="number" inputmode="numeric" min="0" max="1000" value="${esc(ev.workerCount || '')}" required></label>
       <fieldset><legend>כמה החתים כל מחתים</legend>
         ${assigned.length ? assigned.map((id) => `<label>${esc(nameOf(signers, id))} <input name="signed" data-id="${esc(id)}" type="number" inputmode="numeric" min="0" max="1000" value="0"></label>`).join('')
@@ -217,7 +220,7 @@ export function drawCloseForm(root, ev, { me, signers }, done) {
     </form>`;
   const form = document.getElementById('closeForm');
   const read = () => ({
-    arrived: Number(form.arrived.value),
+    arrived: form.arrived.value.trim() === '' ? NaN : Number(form.arrived.value),
     signerResults: [...form.querySelectorAll('[name=signed]')].map((i) => ({ signerId: i.dataset.id, signed: Number(i.value || 0) })),
     landingNotes: form.landingNotes.value.trim(),
   });
@@ -257,8 +260,8 @@ export function scoreHtml(sc, tier, verdict, tierLabel, c) {
   if (!SIGNING[c.domain]) return '';
   const toneClass = { ok: 'ok', warn: 'flag-attention', none: 'muted' }[verdict.tone];
   return `
-    <p class="${toneClass}">${esc(verdict.text)}</p>
-    ${sc.planned ? `<div class="kv"><span class="muted">תפוקה</span><span>${esc(sc.done)} דווחו מתוך ${esc(sc.planned)} · הגיעו ${esc(sc.arrived)} · נפתחו ${esc(sc.accounts)} חשבונות${sc.rate !== null ? ` · יחס <span dir="ltr">${esc(sc.rate)}%</span>` : ''}</span></div>` : ''}
+    <p class="small ${toneClass}">${esc(verdict.text)}</p>
+    ${sc.planned ? `<div class="kv"><span class="muted">תפוקה</span><span>${esc(sc.done)} דווחו מתוך ${esc(sc.planned)} · הגיעו ${esc(sc.arrived)} · נפתחו ${esc(sc.accounts)} חשבונות${sc.rate !== null ? ` · יחס ${esc(sc.rate)}%` : ''}</span></div>` : ''}
     ${sc.rank ? `<div class="kv"><span class="muted">דירוג</span><span>${esc(sc.rank)} מתוך ${esc(sc.of)} · ${esc(tierLabel)}</span></div>` : ''}
-    ${c.convertedAt ? `<div class="kv"><span class="muted">${esc(stageLabel(7, c.domain))} מאז</span><span dir="ltr">${esc(c.convertedAt)}</span></div>` : ''}`;
+    ${c.convertedAt ? `<div class="kv"><span class="muted">${esc(stageLabel(7, c.domain))} מאז</span><span>${dayHtml(c.convertedAt)}</span></div>` : ''}`;
 }

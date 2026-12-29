@@ -28,6 +28,15 @@
   --shadow-up: 0 -4px 20px rgb(15 23 42 / 0.08);
   --fast: 140ms;
   --tabbar-h: 4.25rem;
+  /* סולם טקסט — שישה גדלים בלבד. כל גודל בקובץ מגיע מכאן:
+     xs תוויות קטנות (פס ניווט, תגיות) · sm טקסט משני, תוויות שדה · md גוף וכותרת פריט
+     lg כותרת אזור/כרטיס · xl כותרת מסך, מספר בכרטיס · 2xl המספר הגדול של השבוע */
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.125rem;
+  --fs-xl: 1.5rem;
+  --fs-2xl: 1.875rem;
   font-family: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "Noto Sans Hebrew", Roboto, Arial, sans-serif;
   font-size: 16px;
   line-height: 1.5;
@@ -53,12 +62,17 @@ main > :not(header):not(.tabbar):not(dialog) {
 }
 #view { padding-block-start: 1rem; }
 
-h1 { font-size: 1.5rem; line-height: 1.25; font-weight: 800; letter-spacing: -0.01em; margin-block: 0.5rem 1rem; }
-main h2 { font-size: 1.05rem; font-weight: 700; margin-block: 1.75rem 0.65rem; }
-.muted { color: var(--muted); }
-.small { font-size: 0.875rem; margin: 0; }
+h1 { font-size: var(--fs-xl); line-height: 1.25; font-weight: 800; letter-spacing: -0.01em; margin-block: 0.5rem 1rem; }
+main h2 { font-size: var(--fs-lg); font-weight: 700; line-height: 1.35; margin-block: 1.75rem 0.65rem; }
+/* כותרת קבוצה ברשימה (יום ביומן) */
+main h3 { font-size: var(--fs-sm); font-weight: 700; color: var(--muted); margin-block: 1.25rem 0.5rem; }
+strong { font-weight: 700; }
+/* טקסט משני תמיד קטן בדרגה אחת מהגוף — כך נוצרת היררכיה אחידה בכל המסכים */
+.muted { color: var(--muted); font-size: var(--fs-sm); }
+.muted .muted, h1 .muted { font-size: inherit; }
+.small { font-size: var(--fs-sm); margin: 0; }
 a { color: var(--accent); text-underline-offset: 3px; }
-code { font-size: 0.9em; word-break: break-all; background: var(--surface); padding: 0.1em 0.35em; border-radius: 6px; }
+code { font-size: 0.875em; word-break: break-all; background: var(--surface); padding: 0.1em 0.35em; border-radius: 6px; }
 
 /* ---------- כותרת עליונה ---------- */
 .top {
@@ -72,8 +86,9 @@ code { font-size: 0.9em; word-break: break-all; background: var(--surface); padd
   display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
 }
 .brand { display: flex; align-items: center; gap: 0.65rem; }
-.brand strong { display: block; font-size: 1.1rem; letter-spacing: 0.01em; }
-.brand span { display: block; font-size: 0.8rem; opacity: 0.85; }
+.brand div { display: flex; flex-direction: column; min-inline-size: 0; }
+.brand span { font-size: var(--fs-xs); font-weight: 600; opacity: 0.8; letter-spacing: 0.02em; }
+.brand strong { font-size: var(--fs-lg); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .logo {
   inline-size: 2.5rem; block-size: 2.5rem; flex: none;
   display: grid; place-items: center; border-radius: 12px;
@@ -87,7 +102,7 @@ code { font-size: 0.9em; word-break: break-all; background: var(--surface); padd
   display: grid; place-items: center; border-radius: 50%;
   background: rgb(255 255 255 / 0.14); color: #fff;
   border: 1px solid rgb(255 255 255 / 0.3);
-  font-weight: 700; font-size: 0.95rem;
+  font-weight: 700; font-size: var(--fs-md);
 }
 .top .avatar:hover { background: rgb(255 255 255 / 0.22); }
 
@@ -118,7 +133,7 @@ body:has(.hero) { background: radial-gradient(60rem 28rem at 50% -8rem, #d6e2ff,
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.2rem;
   padding: 0.4rem 0.25rem; border-radius: 0;
   background: none; color: var(--muted);
-  font-size: 0.75rem; font-weight: 600; line-height: 1.2;
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1.2;
 }
 .tab .ico { inline-size: 1.5rem; block-size: 1.5rem; padding: 0.2rem 0.9rem; box-sizing: content-box; border-radius: 999px; transition: background var(--fast), color var(--fast); }
 .tab:hover { background: none; color: var(--text); }
@@ -148,7 +163,7 @@ body:has(input:focus, textarea:focus, select:focus) .tabbar { display: none; }
   min-block-size: 5.5rem; padding: 0.75rem 0.4rem;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.4rem;
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm);
-  font-size: 0.85rem; font-weight: 600; line-height: 1.25; text-align: center;
+  font-size: var(--fs-sm); font-weight: 600; line-height: 1.25; text-align: center;
 }
 .tile .ico { inline-size: 1.6rem; block-size: 1.6rem; color: var(--accent); }
 .tile:hover { background: var(--accent-soft); border-color: #c7d6fb; }
@@ -171,6 +186,7 @@ body:has(input:focus, textarea:focus, select:focus) .tabbar { display: none; }
   display: flex; flex-direction: column; gap: 0.9rem;
 }
 .card > h2, .card > h3 { margin: 0; }
+.card.tight { gap: 0.35rem; }
 .row { flex-direction: row; justify-content: space-between; align-items: center; }
 .row > button { flex: none; }
 .list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.65rem; }
@@ -183,7 +199,7 @@ body:has(input:focus, textarea:focus, select:focus) .tabbar { display: none; }
   gap: 0.2rem; padding: 0.9rem 1.1rem; min-block-size: 0;
   position: relative;
 }
-.rowbtn strong { font-size: 1.02rem; }
+.rowbtn strong { font-size: var(--fs-md); }
 .rowbtn::after {
   content: ""; position: absolute; inset-inline-end: 1rem; inset-block-start: 50%;
   inline-size: 0.5rem; block-size: 0.5rem; margin-block-start: -0.25rem;
@@ -195,7 +211,7 @@ body:has(input:focus, textarea:focus, select:focus) .tabbar { display: none; }
 .rowbtn:hover { background: var(--card); border-color: #b9c9f5; }
 
 /* ---------- טפסים ---------- */
-label { display: flex; flex-direction: column; gap: 0.35rem; font-weight: 600; font-size: 0.95rem; }
+label { display: flex; flex-direction: column; gap: 0.35rem; font-weight: 600; font-size: var(--fs-sm); }
 input, select, textarea {
   font: inherit; font-size: 16px; color: var(--text);
   background: var(--card);
@@ -214,11 +230,11 @@ input[type="search"] {
   background-size: 1.2rem; background-position: right 0.85rem center;
 }
 [dir="ltr"] input[type="search"] { background-position: left 0.85rem center; }
-label.check { flex-direction: row; align-items: center; gap: 0.65rem; font-weight: 500; min-block-size: 44px; }
+label.check { flex-direction: row; align-items: center; gap: 0.65rem; font-weight: 500; font-size: var(--fs-md); min-block-size: 44px; }
 label.check input { inline-size: 22px; block-size: 22px; min-block-size: 0; accent-color: var(--accent); flex: none; }
 fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.75rem 1rem; margin: 0; background: var(--surface); }
-legend { font-weight: 700; padding-inline: 0.4rem; }
-fieldset h2 { font-size: 0.95rem; margin-block: 0.75rem 0.25rem; color: var(--muted); }
+legend { font-size: var(--fs-md); font-weight: 700; padding-inline: 0.4rem; }
+fieldset h2 { font-size: var(--fs-sm); margin-block: 0.75rem 0.25rem; color: var(--muted); }
 fieldset.contact { display: flex; flex-direction: column; gap: 0.5rem; }
 
 /* ---------- כפתורים ---------- */
@@ -246,7 +262,10 @@ button.link:hover { background: var(--accent-soft); }
 button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .top button:focus-visible { outline-color: #fff; }
 
-details summary { cursor: pointer; color: var(--accent); font-weight: 600; min-block-size: 44px; display: flex; align-items: center; }
+details summary { cursor: pointer; color: var(--accent); font-size: var(--fs-sm); font-weight: 600; min-block-size: 44px; display: flex; align-items: center; }
+/* פירוט שינוי ביומן: שורה לכל שדה */
+.changes { list-style: none; margin: 0; padding: 0.6rem 0.85rem; background: var(--surface); border-radius: var(--radius-sm); font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 0.25rem; overflow-wrap: anywhere; }
+.changes b { font-weight: 600; }
 
 /* בורר שפה */
 #lang {
@@ -281,6 +300,9 @@ article h1 { margin: 0; }
 .flag-stuck, .flag-overdue { color: var(--error); font-weight: 600; }
 .flag-attention { color: var(--warn-text); font-weight: 600; }
 .flag-frozen { color: var(--muted); }
+strong[class^="flag-"] { font-weight: 700; } /* הצבע מסמן מצב; המשקל נשאר של כותרת */
+/* הערה או שורת מצב: אותו גודל בכל צבע — ירוק, כתום, אדום או אפור */
+p.ok, p[class^="flag-"], .rowbtn > .ok, .rowbtn > [class^="flag-"] { font-size: var(--fs-sm); }
 
 /* ---------- היום שלי ---------- */
 .week {
@@ -288,7 +310,7 @@ article h1 { margin: 0; }
   background: linear-gradient(135deg, var(--brand-1), var(--brand-2)); color: #fff; border: none;
 }
 .week .muted { color: rgb(255 255 255 / 0.85); }
-.week strong { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.week strong { font-size: var(--fs-2xl); line-height: 1.15; font-variant-numeric: tabular-nums; }
 .week progress { inline-size: 100%; block-size: 10px; appearance: none; border: none; border-radius: 99px; overflow: hidden; background: rgb(255 255 255 / 0.2); }
 .week progress::-webkit-progress-bar { background: rgb(255 255 255 / 0.2); border-radius: 99px; }
 .week progress::-webkit-progress-value { background: linear-gradient(90deg, #60a5fa, #93c5fd); border-radius: 99px; }
@@ -297,7 +319,7 @@ article h1 { margin: 0; }
 .week .ok { color: #86efac; font-weight: 600; }
 .week .flag-attention { color: #fde68a; }
 .greet { margin-block: 0.25rem 1rem; }
-.greet p { margin: 0; font-size: 0.9rem; }
+.greet p { margin: 0; }
 .greet h1 { margin: 0.1rem 0 0; }
 
 /* חזרה: חץ לכיוון הקריאה */
@@ -312,7 +334,7 @@ button[data-act="back"]::before, button[data-act="list"]::before {
 .badge {
   position: absolute; inset-block-start: 0.35rem; inset-inline-start: calc(50% + 0.35rem);
   min-inline-size: 1.2rem; block-size: 1.2rem; padding-inline: 0.3rem; border-radius: 99px;
-  background: var(--safety); color: #fff; font-size: 0.7rem; font-weight: 800; line-height: 1.2rem; text-align: center;
+  background: var(--safety); color: #fff; font-size: var(--fs-xs); font-weight: 800; line-height: 1.2rem; text-align: center;
   box-shadow: 0 0 0 2px #fff;
 }
 
@@ -322,31 +344,41 @@ button[data-act="back"]::before, button[data-act="list"]::before {
 .perf h2 { margin: 0; }
 .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.6rem; }
 .stat { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.7rem 0.85rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); min-inline-size: 0; }
-.stat strong { font-size: 1.35rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.stat strong { font-size: var(--fs-xl); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .help { background: var(--error-soft); border-radius: var(--radius-sm); padding: 0.6rem 0.85rem; }
 .help p { margin: 0.25rem 0 0; }
 
 /* ---------- סבב, יומן, מסלול ---------- */
-.chip { display: inline-flex; align-items: center; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 700; background: #eef2f6; color: #334155; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; line-height: 1.5; background: #eef2f6; color: #334155; white-space: nowrap; }
 .chip.airport, .chip.landing, select.airport { background: var(--safety-soft); color: #9a3412; }
 .chip.field, .chip.meeting, select.field { background: var(--accent-soft); color: var(--accent-strong); }
 .chip.action { background: var(--ok-soft); color: var(--ok); }
 .rot-day { margin-block-end: 0.75rem; }
 .rot-day.today { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
-.rot-day h2 { margin: 0 0 0.25rem; font-size: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+h2 .muted { font-weight: 500; }
+.rot-day h2 { margin: 0 0 0.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
 .rot-row { display: flex; align-items: center; gap: 0.75rem; padding-block: 0.2rem; }
 .rot-row > span:first-child { min-inline-size: 5rem; font-weight: 600; }
 .rot-row select { flex: 1; font-weight: 700; }
+/* ניווט שבוע/חודש */
+.pager {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.5rem;
+  margin-block: 1rem; padding: 0.35rem; background: var(--card); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow);
+}
+.pager strong { text-align: center; font-size: var(--fs-md); }
+.pager .icon-btn { background: var(--accent-soft); color: var(--accent); }
+.pager .icon-btn:hover { background: #dbe6ff; }
+.rot-day h2 > :last-child { margin-inline-start: auto; }
 .cal-item { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.month .dow { text-align: center; font-size: 0.8rem; font-weight: 600; color: var(--muted); padding-block: 0.25rem; }
+.month .dow { text-align: center; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); padding-block: 0.25rem; }
 .month .day {
   min-block-size: 3.4rem; min-inline-size: 0; padding: 0.3rem;
   background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
   font-weight: 500; display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: flex-start; gap: 3px;
 }
 .month .day:hover { background: var(--accent-soft); }
-.month .day > span { inline-size: 100%; text-align: start; font-variant-numeric: tabular-nums; }
+.month .day > span { font-size: var(--fs-sm); inline-size: 100%; text-align: start; font-variant-numeric: tabular-nums; }
 .month .day.other { opacity: 0.45; }
 .month .day.today { border: 2px solid var(--accent); background: var(--accent-soft); }
 .dot { display: inline-block; inline-size: 0.55rem; block-size: 0.55rem; border-radius: 50%; background: #94a3b8; }
@@ -359,7 +391,6 @@ button[data-act="back"]::before, button[data-act="list"]::before {
 
 /* מסך רחב: יותר אוויר, אותו מבנה */
 @media (min-width: 48rem) {
-  h1 { font-size: 1.75rem; }
   .card { padding: 1.35rem; }
   .tiles { grid-template-columns: repeat(4, 1fr); }
   /* במסך רחב הפס צף במרכז, לא נמתח מקצה לקצה */

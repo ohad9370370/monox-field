@@ -3,9 +3,10 @@
 import { doc, writeBatch, collection, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   esc, DOMAINS, SIGNING, meetingTargetFor, REWARD_PARTS, periodRange, agentReport, capsFor, validateSettings,
-  workDaysIn, fieldDaysIn,
+  workDaysIn, fieldDaysIn, WEAK_RATE,
 } from './core.js';
 import { db, commit } from './firebase.js';
+import { rangeHtml } from './i18n.js';
 
 // OX Agent: [javascript-xss-prevention] כל ערך מהמסד עובר esc() לפני innerHTML
 const MODES = { week: 'שבועי', month: 'חודשי', quarter: 'רבעוני' };
@@ -31,7 +32,7 @@ export function performanceHtml({ mode, today, agents, data, settings, pending, 
       ${Object.entries(MODES).map(([k, l]) => `<button type="button" class="${k === mode ? '' : 'secondary'}" data-act="perfMode" data-mode="${k}" aria-pressed="${k === mode}">${esc(l)}</button>`).join('')}
       ${canSettings ? '<button type="button" class="secondary" data-act="settings">יעדים ותקרות</button>' : ''}
     </div>
-    <p class="muted" role="status"><span dir="ltr">${esc(range.start)} — ${esc(range.end)}</span></p>
+    <p class="muted" role="status">${rangeHtml(range.start, range.end)}</p>
     ${agents.length ? agents.map((a) => {
       const r = agentReport(a.uid, range, data);
       const meetTarget = meetingTargetFor(settingsOf(a.uid)) * weeks;
@@ -51,7 +52,7 @@ export function performanceHtml({ mode, today, agents, data, settings, pending, 
             ${stat('המרות', convTarget ? `${esc(r.converted.length)} מתוך ${esc(convTarget)}` : esc(r.converted.length), convTarget ? (r.converted.length >= convTarget ? 'ok' : 'flag-attention') : '')}
             ${signing ? stat('נחיתות שניהל', esc(r.landings)) : ''}
             ${signing ? stat('הוחתמו', esc(r.signed)) : ''}
-            ${r.rate !== null ? stat('יחס החתמה', `<span dir="ltr">${esc(r.rate)}%</span>`, r.rate >= 80 ? 'ok' : 'flag-attention') : ''}
+            ${r.rate !== null ? stat('יחס החתמה', `<span dir="ltr">${esc(r.rate)}%</span>`, r.rate >= WEAK_RATE ? 'ok' : 'flag-attention') : ''}
             ${stat('תאגידים', esc(r.pipeline))}
           </div>
           ${r.converted.length ? `<p class="ok">המרות בתקופה: ${esc(r.converted.map((c) => c.name).join(', '))}</p>` : ''}

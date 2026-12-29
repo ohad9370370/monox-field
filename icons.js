@@ -14,6 +14,9 @@ const P = {
   grid: '<rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  // קודם/הבא: עם class="flip" הכיוון מתהפך בעברית
+  prev: '<path d="m15 18-6-6 6-6"/>',
+  next: '<path d="m9 18 6-6-6-6"/>',
 };
 
 // אייקון ליד טקסט גלוי — מוסתר מקורא מסך (התווית כבר שם)

@@ -3,6 +3,8 @@
 // ponytail: לוח הסבב נטען 120 יום אחורה — חודש ישן יותר יוצג בלי תורנויות
 import { esc, DUTY, addDays, calendarItems, buildIcs, effectiveDay } from './core.js';
 import { DOW, dowOf } from './rotation.js';
+import { dayHtml, dayText, monthText } from './i18n.js';
+import { icon } from './icons.js';
 
 const KIND = { landing: 'נחיתה', action: 'לעשות', meeting: 'פגישה', airport: 'נתב"ג' };
 
@@ -10,14 +12,14 @@ const KIND = { landing: 'נחיתה', action: 'לעשות', meeting: 'פגישה
 function itemRow(it) {
   const act = it.kind === 'landing' ? `data-act="event" data-id="${esc(it.id)}"` : it.companyId ? `data-act="open" data-id="${esc(it.companyId)}"` : '';
   const body = `<span class="chip ${esc(it.kind)}">${esc(KIND[it.kind])}</span>
-    ${it.time ? `<span dir="ltr">${esc(it.time)}</span>` : ''} <span>${esc(it.title)}</span>
+    ${it.time ? `<span dir="ltr">${esc(it.time)}</span>` : ''} <strong>${esc(it.title)}</strong>
     ${it.status === 'completed' ? '<span class="muted">· דווחה</span>' : ''}`;
   return `<li>${act ? `<button type="button" class="card rowbtn cal-item" ${act}>${body}</button>` : `<div class="card cal-item">${body}</div>`}</li>`;
 }
 
 function dayList(items) {
   const days = [...new Set(items.map((i) => i.date))];
-  return days.map((d) => `<h3>${esc(dowOf(d))} <span class="muted" dir="ltr">${esc(d)}</span></h3>
+  return days.map((d) => `<h3>${esc(dowOf(d))}, ${dayHtml(d)}</h3>
     <ul class="list">${items.filter((i) => i.date === d).map(itemRow).join('')}</ul>`).join('');
 }
 
@@ -38,25 +40,25 @@ export function calendarHtml({ mode, agentUid, agents, date, today, data }) {
     const start = addDays(first, -new Date(first + 'T12:00:00Z').getUTCDay());
     const items = agent ? calendarItems(agent.uid, start, addDays(start, 41), data) : [];
     const cells = Array.from({ length: 42 }, (_, i) => addDays(start, i));
-    body = `<div class="bar">
-        <button type="button" class="secondary" data-act="calMonth" data-delta="-1">חודש קודם</button>
-        <strong dir="ltr">${esc(first.slice(0, 7))}</strong>
-        <button type="button" class="secondary" data-act="calMonth" data-delta="1">חודש הבא</button>
+    body = `<div class="pager">
+        <button type="button" class="icon-btn" data-act="calMonth" data-delta="-1" aria-label="חודש קודם" title="חודש קודם">${icon('prev', 'flip')}</button>
+        <strong data-i18n="off">${esc(monthText(first))}</strong>
+        <button type="button" class="icon-btn" data-act="calMonth" data-delta="1" aria-label="חודש הבא" title="חודש הבא">${icon('next', 'flip')}</button>
       </div>
-      <div class="month" role="grid" aria-label="חודש ${esc(first.slice(0, 7))}">
-        ${DOW.map((d) => `<div class="dow" role="columnheader">${esc(d)}</div>`).join('')}
+      <div class="month" aria-label="${esc(monthText(first))}">
+        ${DOW.map((d) => `<div class="dow" aria-hidden="true">${esc(d)}</div>`).join('')}
         ${cells.map((d) => {
           const mine = items.filter((i) => i.date === d);
           const kinds = [...new Set(mine.map((i) => i.kind))];
           return `<button type="button" class="day ${d.slice(0, 7) === first.slice(0, 7) ? '' : 'other'} ${d === today ? 'today' : ''}"
-              data-act="calDay" data-date="${esc(d)}" aria-label="${esc(dowOf(d))} ${esc(d)}: ${esc(mine.length)} פריטים">
+              data-act="calDay" data-date="${esc(d)}" aria-label="${esc(dayText(d, { weekday: true }))} · ${esc(mine.length)} פריטים">
             <span>${esc(Number(d.slice(8)))}</span>
             ${kinds.map((k) => `<i class="dot ${esc(k)}" title="${esc(KIND[k])}"></i>`).join('')}
           </button>`;
         }).join('')}
       </div>
       <p class="muted">${Object.entries(KIND).map(([k, l]) => `<i class="dot ${k}"></i> ${esc(l)}`).join(' · ')}</p>
-      ${(() => { const sel = items.filter((i) => i.date === date); return sel.length ? dayList(sel) : `<p class="muted">אין כלום ב-<span dir="ltr">${esc(date)}</span>.</p>`; })()}`;
+      ${(() => { const sel = items.filter((i) => i.date === date); return sel.length ? dayList(sel) : `<p class="muted">${esc(`אין כלום ב-${dayText(date)}.`)}</p>`; })()}`;
   } else {
     const items = agent ? calendarItems(agent.uid, addDays(today, -7), addDays(today, 30), data) : [];
     body = `<p class="muted">שבוע אחורה, חודש קדימה.</p>

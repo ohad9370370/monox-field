@@ -27,7 +27,7 @@ addEventListener('error', () => {
 
 const root = document.getElementById('app');
 const LOGO = `<span class="logo" aria-hidden="true">${icon('building')}</span>`;
-const BRAND = `<div class="brand">${LOGO}<div><strong>מונוקס</strong><span>ניהול שטח</span></div></div>`;
+const BRAND = `<div class="brand">${LOGO}<div><span>מונוקס</span><strong id="screenName">ניהול שטח</strong></div></div>`;
 const TITLE = `<div class="hero">${LOGO}<h1>מונוקס — ניהול שטח</h1><p>כניסה לצוות השטח</p></div>`;
 
 // התקנה למסך הבית ופתיחה בלי קליטה. רק קוד במטמון הזה — הנתונים במטמון של Firestore
@@ -165,14 +165,19 @@ function renderHome(user) {
     const inBar = document.querySelector(`.tabbar #${id}[data-nav]`);
     (inBar || document.getElementById('moreBtn')).setAttribute('aria-current', 'page');
     // שם המסך בכותרת — כך תמיד ברור איפה נמצאים
-    const sub = document.querySelector('.top .brand div span');
+    const sub = document.getElementById('screenName');
     if (sub) sub.textContent = NAV.find(([k]) => k === id)?.[1] || 'ניהול שטח';
   };
   const openMore = () => more.showModal();
   document.getElementById('moreBtn').addEventListener('click', openMore);
   document.getElementById('openMore').addEventListener('click', openMore);
   document.getElementById('closeMore').addEventListener('click', () => more.close());
-  more.addEventListener('click', (e) => { if (e.target === more) more.close(); }); // לחיצה על הרקע
+  // לחיצה על הרקע סוגרת; לחיצה על השוליים של הגיליון עצמו — לא
+  more.addEventListener('click', (e) => {
+    if (e.target !== more) return;
+    const r = more.getBoundingClientRect();
+    if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) more.close();
+  });
   const onNav = (e) => {
     const b = e.target.closest('button[data-nav]');
     if (!b) return;

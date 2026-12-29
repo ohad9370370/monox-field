@@ -8,16 +8,22 @@
 // ponytail: נתון שזהה במקרה למחרוזת ממשק (תאגיד בשם "פעיל") יתורגם בתצוגה בלבד. אם יפריע —
 // data-i18n="off" על האלמנט.
 import { DICT } from './i18n-dict.js';
+import { esc, formatDay } from './core.js';
 
 export const LANGS = { he: { label: 'עברית', dir: 'rtl' }, en: { label: 'English', dir: 'ltr' }, th: { label: 'ไทย', dir: 'ltr' } };
 const KEY = 'monox.lang';
 const HEB = /[\u0590-\u05FF]/;
 
-// תבניות עם {0}, {1} — הופכות לביטוי רגולרי פעם אחת
-const TEMPLATES = Object.keys(DICT).filter((k) => k.includes('{0}')).map((k) => {
-  const parts = k.split(/\{\d\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return { key: k, order: [...k.matchAll(/\{(\d)\}/g)].map((m) => Number(m[1])), re: new RegExp('^' + parts.join('(.+?)') + '$', 's') };
-});
+// תבניות עם {0}, {1} — הופכות לביטוי רגולרי פעם אחת. הספציפית קודם (יותר טקסט קבוע):
+// "{0} מתוך {1} תאגידים" לפני "{0} מתוך {1}", אחרת הקצרה בולעת ומשאירה "תאגידים" בעברית
+export function buildTemplates(dict) {
+  const fixed = (k) => k.replace(/\{\d\}/g, '').length;
+  return Object.keys(dict).filter((k) => k.includes('{0}')).map((k) => {
+    const parts = k.split(/\{\d\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return { key: k, order: [...k.matchAll(/\{(\d)\}/g)].map((m) => Number(m[1])), re: new RegExp('^' + parts.join('(.+?)') + '$', 's') };
+  }).sort((a, b) => fixed(b.key) - fixed(a.key));
+}
+const TEMPLATES = buildTemplates(DICT);
 
 // מחרוזת מורכבת ("תאגיד בנייה · פעיל", "(₪ לעובד · תקן 5)", "ראשון 2026-12-27") מתורגמת חלק-חלק.
 // המפרידים, התאריכים והמספרים בראש נשארים כמו שהם
@@ -26,14 +32,21 @@ const SPLIT = /(\s*·\s*|\s*[():]\s*|\s+—\s+|\s*\d{4}-\d{2}-\d{2}\s*|^\d+\.\s*
 // טהורה, לבדיקה: מחרוזת עברית → התרגום, או null אם אין
 export function translateText(s, lang, dict = DICT, templates = TEMPLATES) {
   if (lang === 'he' || !s || !HEB.test(s)) return null;
-  const whole = translateWhole(s, lang, dict, templates);
-  if (whole !== null) return whole;
-  const parts = s.split(SPLIT);
-  if (parts.length < 2) return null;
+  const whole = (p) => translateWhole(p, lang, dict, templates);
+  const exact = dict[s.trim()]?.[lang];
+  if (exact) return s.replace(s.trim(), exact);
+  // "·" מפריד בין פריטים: כל קטע מתורגם כיחידה ("2 מתוך 10 · תפוקה גבוהה", "· תיעד/ה: דנה").
+  // לכן אין במילון מפתח שמכיל "·" — תבנית שחוצה פריטים הייתה בולעת אותם
+  const split = s.includes('·') ? pieces(s, DOT, (p) => whole(p) ?? pieces(p, SPLIT, whole)) : null;
+  return split ?? whole(s) ?? pieces(s, SPLIT, whole);
+}
+
+const DOT = /(\s*·\s*)/;
+function pieces(s, re, fn) {
   let changed = false;
-  const out = parts.map((p, i) => {
+  const out = s.split(re).map((p, i) => {
     if (i % 2 || !HEB.test(p)) return p;
-    const r = translateWhole(p, lang, dict, templates);
+    const r = fn(p);
     if (r === null) return p;
     changed = true; return r;
   });
@@ -56,6 +69,15 @@ function translateWhole(s, lang, dict, templates) {
 }
 
 export const currentLang = () => (LANGS[localStorage.getItem(KEY)] ? localStorage.getItem(KEY) : 'he');
+
+const LOCALE = { he: 'he-IL', en: 'en-GB', th: 'th-TH' };
+export const locale = () => LOCALE[currentLang()] || 'he-IL';
+// תאריכים לתצוגה בשפת המשתמש. מסומנים data-i18n="off" — הם כבר בשפה הנכונה
+export const dayText = (iso, opts) => formatDay(iso, locale(), opts);
+// OX Agent: [javascript-xss-prevention] התאריך והשעה עוברים esc() לפני שהם נכנסים ל-HTML
+export const dayHtml = (iso, opts = {}) => `<span data-i18n="off">${esc(dayText(iso, opts))}${opts.time ? ', ' + esc(opts.time) : ''}</span>`;
+export const rangeHtml = (a, b) => `<span data-i18n="off">${esc(dayText(a))} – ${esc(dayText(b))}</span>`;
+export const monthText = (iso) => new Date(iso.slice(0, 7) + '-15T12:00:00Z').toLocaleDateString(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export const missing = new Set(); // מחרוזות עבריות שאין להן תרגום — לאיסוף בזמן פיתוח
 

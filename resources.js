@@ -15,7 +15,6 @@ export function resourcesHtml(signers, translators) {
     </li>`;
   const byName = (a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'he');
   return `
-    <h1>מחתימים ומתורגמנים</h1>
     <h2>מחתימים (${esc(signers.filter((s) => s.active).length)})</h2>
     <button type="button" data-act="resNew" data-kind="signers">מחתים חדש</button>
     <ul class="list">${[...signers].sort(byName).map((s) => row('signers', s)).join('') || '<li class="muted">אין עדיין.</li>'}</ul>

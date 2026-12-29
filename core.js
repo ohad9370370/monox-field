@@ -174,6 +174,19 @@ export const FLAGS = { ...HEALTH, stuck: 'תקוע', overdue: 'באיחור' };
 export const OUTCOMES = { positive: 'חיובית', neutral: 'ניטרלית', concern: 'דורש טיפול' };
 
 // היום כ-YYYY-MM-DD לפי השעון המקומי (toISOString היה נותן את אתמול אחרי חצות UTC)
+// תאריך לתצוגה: "27 בדצמבר", "יום ראשון, 27 בדצמבר". הנתון נשאר ISO — זו התצוגה בלבד.
+// השנה מופיעה רק כשאינה השנה הנוכחית. קלט שאינו תאריך חוזר כמו שהוא
+// יחס החתמה מתחת לזה = חלש. מקור אחד לכרטיס התאגיד ולמסך הביצועים
+export const WEAK_RATE = 60;
+
+export function formatDay(iso, loc = 'he-IL', { weekday = false, today = todayIso() } = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return String(iso ?? '');
+  const opts = { day: 'numeric', month: 'long', timeZone: 'UTC' };
+  if (weekday) opts.weekday = 'long';
+  if (iso.slice(0, 4) !== today.slice(0, 4)) opts.year = 'numeric';
+  return new Date(iso + 'T12:00:00Z').toLocaleDateString(loc, opts);
+}
+
 export function todayIso(d = new Date()) {
   return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }); // "היום" של המחלקה, גם בטלפון שמכוון לאזור אחר
 }
@@ -219,6 +232,9 @@ export function validateMeeting(m, stageBefore, today) {
   if (!OUTCOMES[m.outcome]) return 'בחרו איך הפגישה הסתיימה';
   if (!manualStages(stageBefore).includes(m.stageAfter)) return 'שלב לא מותר';
   if (m.helpNeeded && !(m.helpWhat || '').trim()) return 'כתבו במה צריך עזרה';
+  // אותם גבולות כמו בחוקים — הודעה ברורה במקום "אין הרשאה"
+  if ((m.participants || []).length > 20) return 'אפשר לרשום עד 20 משתתפים';
+  if ((m.accompaniedBy || []).length > 10) return 'אפשר לסמן עד 10 מצטרפים';
   return nextActionError(m.stageAfter, m.nextAction, today);
 }
 
@@ -267,6 +283,7 @@ export function validateCompanyForm(f, existing = [], today = todayIso()) {
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (existing.some((c) => c.id !== f.id && !c.deletedAt && norm(c.name) === norm(name))) return 'כבר יש תאגיד בשם הזה';
   for (const p of f.contacts || []) if (!(p.name || '').trim()) return 'לכל איש קשר צריך שם';
+  if ((f.contacts || []).length > 50) return 'אפשר עד 50 אנשי קשר'; // כמו בחוקים
   // שלב ופעולה הבאה נבדקים רק בעריכה (תאגיד חדש תמיד ליד), ורק כשמשהו בהם
   // השתנה — אחרת אי אפשר היה לתקן טלפון בתאגיד שכבר תקוע
   const before = existing.find((c) => c.id === f.id);
@@ -523,10 +540,10 @@ export function scoreVerdict(sc, domain) {
     return { tone: 'none', text: sc.planned === 1 ? `${one} אחת נקבעה ולא נסגרה בדיווח.` : `${sc.planned} ${many} נקבעו, אף אחת לא נסגרה בדיווח.` };
   }
   const strong = sc.rank && sc.rank <= Math.max(10, Math.ceil(sc.of * 0.15));
-  const weakRate = sc.rate !== null && sc.rate < 60;
+  const weakRate = sc.rate !== null && sc.rate < WEAK_RATE;
   if (strong && !weakRate) return { tone: 'ok', text: 'מהתאגידים החזקים שלכם.' };
   if (sc.done === 1 && weakRate) return { tone: 'warn', text: `${one} אחת ויחס החתמה חלש. שווה לבדוק למה.` };
-  if (weakRate) return { tone: 'warn', text: 'יחס החתמה מתחת ל-60%.' };
+  if (weakRate) return { tone: 'warn', text: `יחס החתמה מתחת ל-${WEAK_RATE}%.` };
   if (sc.done === 1) return { tone: 'warn', text: `${one} אחת בלבד עד כה.` };
   return { tone: 'ok', text: `${sc.done} ${many} שנסגרו בדיווח.` };
 }
@@ -736,7 +753,7 @@ export function calendarItems(uid, from, to, { events, companies, meetings, plan
       .map((c) => ({ date: c.nextAction.date, time: '', kind: 'action', title: `${c.name}: ${c.nextAction.what || 'פעולה הבאה'}`, id: c.id, companyId: c.id })),
     ...meetings.filter((m) => (m.leadAgentUid === uid || (m.accompaniedBy || []).some((a) => a.uid === uid)) && inR(m.date))
       .map((m) => ({ date: m.date, time: '', kind: 'meeting', title: m.companyName, id: m.companyId + m.date, companyId: m.companyId })),
-    ...Object.values(plan).filter((p) => p.uid === uid && p.duty === 'airport' && inR(p.date))
+    ...Object.values(plan || {}).filter((p) => p.uid === uid && p.duty === 'airport' && inR(p.date))
       .map((p) => ({ date: p.date, time: '', kind: 'airport', title: 'תורנות נתב"ג', id: p.date })),
   ];
   const order = { airport: 0, landing: 1, meeting: 2, action: 3 };
@@ -754,8 +771,10 @@ export function buildIcs(items, stampIso) {
     L.push('BEGIN:VEVENT', `UID:${it.kind}-${it.id}-${d}@monox-field`, `DTSTAMP:${stamp}`);
     if (it.time) {
       const [h, m] = it.time.split(':').map(Number);
-      const end = `${String(Math.min(h + 1, 23)).padStart(2, '0')}${String(m).padStart(2, '0')}00`;
-      L.push(`DTSTART;TZID=Asia/Jerusalem:${d}T${it.time.replace(':', '')}00`, `DTEND;TZID=Asia/Jerusalem:${d}T${end}`);
+      // שעה אחרי ההתחלה; נחיתה ב-23:xx מסתיימת למחרת ב-00:xx (לא אירוע באורך אפס)
+      const mm = String(m).padStart(2, '0');
+      const end = h >= 23 ? `${addDays(it.date, 1).replace(/-/g, '')}T00${mm}00` : `${d}T${String(h + 1).padStart(2, '0')}${mm}00`;
+      L.push(`DTSTART;TZID=Asia/Jerusalem:${d}T${it.time.replace(':', '')}00`, `DTEND;TZID=Asia/Jerusalem:${end}`);
     } else {
       L.push(`DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${addDays(it.date, 1).replace(/-/g, '')}`);
     }

@@ -17,19 +17,21 @@ export async function lastBackup() {
 
 export async function downloadBackup(me) {
   const read = async (q) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
+  const ds = me.domains || [];
+  const byDomain = async (name) => (ds.length ? read(query(collection(db, name), where('domain', 'in', ds))) : []); // 'in' עם רשימה ריקה נזרק
   const data = {
     exportedAt: new Date().toISOString(),
     exportedBy: me.uid,
     users: await read(collection(db, 'users')),
     // כולל תאגידים שנמחקו (מחיקה רכה) — גיבוי שלם
-    companies: await read(query(collection(db, 'companies'), where('domain', 'in', me.domains))),
-    meetings: await read(query(collection(db, 'meetings'), where('domain', 'in', me.domains))),
-    events: await read(query(collection(db, 'events'), where('domain', 'in', me.domains))),
+    companies: await byDomain('companies'),
+    meetings: await byDomain('meetings'),
+    events: await byDomain('events'),
     signers: await read(collection(db, 'signers')),
     translators: await read(collection(db, 'translators')),
-    settings: (await Promise.all(me.domains.map((d) => getDoc(doc(db, 'settings', d))))).filter((s) => s.exists()).map((s) => ({ id: s.id, ...s.data() })),
+    settings: (await Promise.all(ds.map((d) => getDoc(doc(db, 'settings', d))))).filter((s) => s.exists()).map((s) => ({ id: s.id, ...s.data() })),
     auditLog: await read(collection(db, 'auditLog')),
-    dayPlan: (me.domains || []).includes('building') ? await read(collection(db, 'dayPlan')) : [],
+    dayPlan: ds.includes('building') ? await read(collection(db, 'dayPlan')) : [],
   };
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
   const a = document.createElement('a');

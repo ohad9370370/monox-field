@@ -3,7 +3,8 @@
 // OX Agent: [javascript-xss-prevention] כל ערך מהמסד עובר esc() לפני innerHTML
 import { collection, query, where, orderBy, limit, getDocs } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { db } from './firebase.js';
-import { esc, can, DOMAINS, AUDIT_ACTIONS } from './core.js';
+import { esc, can, DOMAINS, AUDIT_ACTIONS, PERMISSIONS } from './core.js';
+import { dayHtml } from './i18n.js';
 
 const LIMIT = 150; // ponytail: בלי דפדוף. 150 האחרונות; אם יידרש — startAfter על at
 
@@ -11,7 +12,7 @@ export async function renderAudit(root, me, domain = '') {
   const admin = can('manageUsers', me);
   const mine = (me.domains || []).filter((d) => DOMAINS[d]);
   const choices = admin ? ['', ...mine] : mine.length > 1 ? ['', ...mine] : [];
-  root.innerHTML = `<h1>יומן שינויים</h1>${pickerHtml(choices, domain, admin)}<p class="muted" role="status">טוען…</p>`;
+  root.innerHTML = `${pickerHtml(choices, domain, admin)}<p class="muted" role="status">טוען…</p>`;
   bindPicker(root, me);
   // המשתמש עשוי לעבור מסך לפני שהתשובה חוזרת: כותבים רק אם שורת הטעינה הזו עדיין על המסך
   const status = root.querySelector('[role=status]');
@@ -42,11 +43,29 @@ function bindPicker(root, me) {
   document.getElementById('auditDomain')?.addEventListener('change', (e) => renderAudit(root, me, e.target.value));
 }
 
+const PERM_LABEL = Object.fromEntries(PERMISSIONS.map((p) => [p.key, p.label]));
+const fieldName = (k) => (k.startsWith('perms.') && PERM_LABEL[k.slice(6)] ? `הרשאה — ${PERM_LABEL[k.slice(6)]}` : k);
+const shown = (v) => (v === null || v === undefined || v === '' ? '—' : v === true ? 'כן' : v === false ? 'לא' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+// שורה לכל שדה שהשתנה: "שדה: לפני ← אחרי"
+// OX Agent: [javascript-xss-prevention] שם השדה והערכים עוברים esc() לפני innerHTML
+function changeLines(obj, prefix = '') {
+  return Object.entries(obj || {}).flatMap(([k, v]) => {
+    const key = prefix + k;
+    const plain = v && typeof v === 'object' && !Array.isArray(v);
+    if (plain && ('from' in v || 'to' in v)) return [`<li><b>${esc(fieldName(key))}</b>: ${esc(shown(v.from))} ← ${esc(shown(v.to))}</li>`];
+    if (plain) return changeLines(v, key + '.');
+    return [`<li><b>${esc(fieldName(key))}</b>: ${esc(shown(v))}</li>`];
+  });
+}
+
 function rowHtml(r) {
-  const when = r.at?.toDate ? r.at.toDate().toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }) : '';
-  return `<li class="card">
-    <strong>${esc(AUDIT_ACTIONS[r.action] || r.action)}</strong> · ${esc(r.targetName || '')}
-    <br><span class="muted"><span dir="ltr">${esc(when)}</span> · ${esc(r.byName || '')}${r.domain ? ` · ${esc(DOMAINS[r.domain]?.label || r.domain)}` : ''}</span>
-    ${r.changes ? `<details><summary>פרטים</summary><pre dir="ltr" data-i18n="off">${esc(JSON.stringify(r.changes, null, 1))}</pre></details>` : ''}
+  const d = r.at?.toDate ? r.at.toDate() : null;
+  const tz = { timeZone: 'Asia/Jerusalem' };
+  const when = d ? dayHtml(d.toLocaleDateString('sv-SE', tz), { time: d.toLocaleTimeString('en-GB', { ...tz, hour: '2-digit', minute: '2-digit' }) }) : '';
+  return `<li class="card tight">
+    <div><strong>${esc(AUDIT_ACTIONS[r.action] || r.action)}</strong>${r.targetName ? ` · ${esc(r.targetName)}` : ''}</div>
+    <span class="muted">${when} · ${esc(r.byName || '')}${r.domain ? ` · ${esc(DOMAINS[r.domain]?.label || r.domain)}` : ''}</span>
+    ${r.changes ? `<details><summary>פרטים</summary><ul class="changes">${changeLines(r.changes).join('')}</ul></details>` : ''}
   </li>`;
 }

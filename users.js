@@ -3,7 +3,7 @@
 import { collection, getDocs, doc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import { esc, DOMAINS, PERMISSIONS, USER_PROFILES, permsForProfile, can, validateUserForm, diffUser, authErrorText } from './core.js';
-import { db, auth, createAuthAccount } from './firebase.js';
+import { db, auth, createAuthAccount, commit } from './firebase.js';
 
 let ctx; // { root, me, onBack }
 let users = [];
@@ -16,25 +16,26 @@ export function renderUsers(root, me, onBack) {
 async function showList(flash = '') {
   const { root } = ctx;
   root.onclick = null;
-  root.innerHTML = '<h1>ניהול משתמשים</h1><p class="muted" role="status" id="usersLoading">טוען…</p>';
+  root.innerHTML = '<p class="muted" role="status" id="usersLoading">טוען…</p>';
   const loading = document.getElementById('usersLoading');
   try {
     const snap = await getDocs(collection(db, 'users'));
     users = snap.docs
       .map((d) => ({ uid: d.id, ...d.data() }))
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'he'));
-    await syncTeam();
   } catch (e) {
     if (!loading.isConnected) return;
-    root.innerHTML = `<h1>ניהול משתמשים</h1><p role="alert">טעינת המשתמשים נכשלה (${esc(e.code || e.message)}).</p>
+    root.innerHTML = `<p role="alert">טעינת המשתמשים נכשלה (${esc(e.code || e.message)}).</p>
       <button type="button" class="secondary" data-act="back">חזרה</button>`;
     root.onclick = onClick;
     return;
   }
   if (!loading.isConnected) return; // המשתמש כבר עבר למסך אחר
+  // השלמת הרשאות ברקע: רשומה אחת פגומה או חוסר קליטה לא חוסמים את הרשימה
+  syncTeam().catch((e) => console.warn('השלמת הרשאות חסרות נכשלה', e));
 
   root.innerHTML = `
-    <h1>ניהול משתמשים</h1>
+    
     <p role="status" class="ok">${esc(flash)}</p>
     <div class="bar">
       <button type="button" data-act="add">הוספת משתמש</button>
@@ -77,6 +78,7 @@ async function invite(u, button) {
     msg.className = 'ok';
     msg.textContent = `נשלח מייל אל ${u.email}`;
   } catch (e) {
+    msg.className = '';
     msg.textContent = e.code ? authErrorText(e.code) : 'השליחה נכשלה';
     button.disabled = false;
   }
@@ -154,6 +156,7 @@ async function save(form, u, isNew, isSelf) {
   else if (u.email) record.email = u.email;
 
   const err = validateUserForm(isNew ? record : { ...record, email: undefined }, isSelf ? me : null);
+  msg.className = '';
   if (err) { msg.textContent = err; return; }
 
   let changes = isNew ? { created: record } : diffUser(u, record);
@@ -180,7 +183,7 @@ async function save(form, u, isNew, isSelf) {
       at: serverTimestamp(), by: me.uid, byName: me.name || '',
       action: isNew ? 'user.create' : 'user.update', target: uid, targetName: record.name, changes,
     });
-    await batch.commit();
+    await commit(batch);
     if (isSelf) Object.assign(me, record);
   } catch (e) {
     button.disabled = false;
@@ -233,7 +236,7 @@ async function syncTeam() {
     });
     u.perms = perms; n += 2;
   }
-  if (n) await batch.commit();
+  if (n) await commit(batch);
 }
 
 async function removeAccess(u) {
@@ -249,7 +252,7 @@ async function removeAccess(u) {
       action: 'user.remove', target: u.uid, targetName: u.name,
       changes: { removed: { name: u.name, profile: u.profile, domains: u.domains || [] } },
     });
-    await batch.commit();
+    await commit(batch);
     showList(`הגישה של ${u.name} הוסרה`);
   } catch (e) {
     document.getElementById('msg').textContent = e.code === 'permission-denied' ? 'אין הרשאה' : 'ההסרה נכשלה. נסו שוב';

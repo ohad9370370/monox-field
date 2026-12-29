@@ -20,7 +20,7 @@ import { rewardsHtml, drawRewardForm, resolveReward } from './rewards.js';
 import { performanceHtml, drawSettingsForm } from './performance.js';
 import { db, commit } from './firebase.js';
 import { loadMeetings, meetingsHtml, drawMeetingForm } from './meetings.js';
-import { currentLang } from './i18n.js';
+import { dayHtml, dayText, locale } from './i18n.js';
 
 const EDITABLE = ['name', 'sector', 'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
   'stage', 'health', 'nextAction'];
@@ -65,7 +65,7 @@ export function stopCompanies() {
 
 function subscribe() {
   const domains = ctx.me.domains || [];
-  if (!domains.length) { loaded = true; return; }
+  if (!domains.length) { loaded = true; mine = []; return; }
   const q = query(collection(db, 'companies'), where('domain', 'in', domains));
   unsub = onSnapshot(q, (snap) => {
     all = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
@@ -81,8 +81,9 @@ function subscribe() {
   const qm = query(collection(db, 'meetings'), where('domain', 'in', domains));
   unsubMine = onSnapshot(qm, (snap) => {
     mine = snap.docs.map((d) => d.data());
+    if (view.name === 'card') { meetings.id = null; redraw(); } // הכרטיס טוען את הפגישות שלו מחדש
     if (['today', 'performance', 'calendar'].includes(view.name)) redraw();
-  }, () => { mine = 'error'; if (view.name === 'today') redraw(); });
+  }, () => { mine = 'error'; if (['today', 'performance', 'calendar'].includes(view.name)) redraw(); });
   for (const d of domains) {
     unsubMore.push(onSnapshot(doc(db, 'settings', d), (snap) => { settings[d] = snap.exists() ? snap.data() : null; redraw(); },
       (err) => console.warn('settings', err.code)));
@@ -139,18 +140,24 @@ function updateGapBadge() {
 }
 
 // טופס פתוח לא מצויר מחדש — אחרת מה שהמשתמש מקליד נמחק
-// עדכון חי לא גונב פוקוס: ברשימה מתעדכנות רק התוצאות; בשאר — הפוקוס והסמן חוזרים לשדה
+// עדכון חי לא גונב פוקוס ולא מוחק: ברשימה מתעדכנות רק התוצאות; בשאר — ערכים שהוקלדו (כמו
+// תאריך "חשבון ראשון"), הפוקוס והסמן חוזרים. שדה מזוהה לפי id, או בסבב לפי איש+יום
+const fieldKey = (el) => (el.id ? '#' + CSS.escape(el.id)
+  : el.dataset.uid && el.dataset.date ? `[data-uid="${CSS.escape(el.dataset.uid)}"][data-date="${CSS.escape(el.dataset.date)}"]` : null);
 function redraw() {
   if (!ctx || FORMS.includes(view.name)) return;
   if (view.name === 'list' && document.getElementById('q')) { drawResults(); return; }
+  const typed = [...ctx.root.querySelectorAll('input[id], textarea[id]')]
+    .filter((el) => el.type !== 'checkbox' && el.value !== el.defaultValue).map((el) => [el.id, el.value]);
   const a = document.activeElement;
-  const keep = a?.id && ctx.root.contains(a) && a.matches('input, textarea') ? { id: a.id, s: a.selectionStart, e: a.selectionEnd } : null;
+  const k = a && ctx.root.contains(a) && a.matches('input, textarea, select') ? fieldKey(a) : null;
+  const sel = k && a.matches('input, textarea') ? [a.selectionStart, a.selectionEnd] : null;
   draw();
-  if (!keep) return;
-  const n = document.getElementById(keep.id);
+  for (const [id, v] of typed) { const n = document.getElementById(id); if (n && n.value === n.defaultValue) n.value = v; }
+  const n = k && ctx.root.querySelector(k);
   if (!n) return;
   n.focus({ preventScroll: true });
-  try { n.setSelectionRange(keep.s, keep.e); } catch { /* שדה תאריך — אין סמן */ }
+  try { if (sel) n.setSelectionRange(...sel); } catch { /* שדה תאריך — אין סמן */ }
 }
 
 function draw() {
@@ -291,7 +298,7 @@ function drawToday() {
   const due = my.filter((c) => c.nextAction?.date === today);
   const todayEvents = liveEvents().filter((e) => e.date === today && e.agentUid === me.uid && e.status !== 'cancelled');
   const shown = view.all ? my : my.slice(0, MY_CAP);
-  const naLine = (c) => (c.nextAction?.what ? `${esc(c.nextAction.what)} · <span dir="ltr">${esc(c.nextAction.date)}</span>` : 'אין פעולה הבאה');
+  const naLine = (c) => (c.nextAction?.what ? `${esc(c.nextAction.what)} · ${dayHtml(c.nextAction.date)}` : 'אין פעולה הבאה');
   root.innerHTML = `
     ${greetHtml(me)}
     ${weekHtml(me, today)}
@@ -302,8 +309,8 @@ function drawToday() {
     <h2>התאגידים שלי (${esc(my.length)})</h2>
     ${my.length ? `<ul class="list">${shown.map((c) => companyRow(c, today, naLine(c))).join('')}</ul>`
       : '<p class="muted">אין לך עדיין תאגידים. אפשר לקחת בעלות מהרשימה למטה, או ממסך התאגידים.</p>'}
-    ${clustersHtml(me)}
     ${my.length > MY_CAP ? `<button type="button" class="secondary" data-act="toggleall">${view.all ? `רק ${esc(MY_CAP)} הדחופים` : `כל ${esc(my.length)} התאגידים`}</button>` : ''}
+    ${clustersHtml(me)}
     ${can('claimCompanies', me) ? `
       <h2>תאגידים לא משויכים</h2>
       <p class="muted">כשמתחילים לעבוד מול תאגיד — לוקחים עליו בעלות.</p>
@@ -327,8 +334,7 @@ function greetHtml(me) {
   const now = new Date();
   const h = Number(now.toLocaleString('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' }));
   const g = h < 5 || h >= 21 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : 'ערב טוב';
-  const locale = { he: 'he-IL', en: 'en-GB', th: 'th-TH' }[currentLang()] || 'he-IL';
-  const date = now.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Jerusalem' });
+  const date = now.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Jerusalem' });
   const first = String(me.name || '').trim().split(/\s+/)[0];
   return `<div class="greet"><p class="muted" data-i18n="off">${esc(date)}</p>
     <h1><span>${g}</span>${first ? `, <span data-i18n="off">${esc(first)}</span>` : ''}</h1></div>`;
@@ -465,8 +471,8 @@ function drawCard(c) {
       <h1>${esc(c.name)}</h1>
       <p class="muted">${esc(DOMAINS[c.domain]?.label || '')} · ${esc(SECTORS[c.sector]?.label || '')}</p>
       ${row('שלב', esc(stageLabel(c.stage, c.domain)) + flagText(c, today))}
-      ${row('פעולה הבאה', na?.what ? `${esc(na.what)}${na.date ? ` · <span dir="ltr">${esc(na.date)}</span>` : ''}` : (ACTIVE_STAGES.includes(c.stage) ? '<strong>אין — צריך לקבוע</strong>' : ''))}
-      ${row('קשר אחרון', c.lastContact ? `<span dir="ltr">${esc(c.lastContact)}</span>` : '')}
+      ${row('פעולה הבאה', na?.what ? `${esc(na.what)}${na.date ? ` · ${dayHtml(na.date)}` : ''}` : (ACTIVE_STAGES.includes(c.stage) ? '<strong>אין — צריך לקבוע</strong>' : ''))}
+      ${row('קשר אחרון', c.lastContact ? dayHtml(c.lastContact) : '')}
       ${row('איש שטח', esc(c.agentName || 'לא משויך'))}
       ${row('טלפון', phoneLinks(c.phone))}
       ${row('כתובת', c.address ? `${esc(c.address)} · <a href="https://waze.com/ul?q=${esc(encodeURIComponent(c.address))}&navigate=yes" target="_blank" rel="noopener">ניווט</a>` : '')}
@@ -498,7 +504,7 @@ function drawCard(c) {
 
 // סיעוד: החשבון הראשון שנפתח מעביר לפעיל (אין שם החתמה קבוצתית)
 function firstAccountHtml(c, editable, today) {
-  if (c.firstAccountAt) return `<h2>חשבון ראשון</h2><p>נפתח חשבון ראשון: <span dir="ltr">${esc(c.firstAccountAt)}</span></p>`;
+  if (c.firstAccountAt) return `<h2>חשבון ראשון</h2><p>נפתח חשבון ראשון: ${dayHtml(c.firstAccountAt)}</p>`;
   if (c.stage === 7) return '';
   return `<h2>חשבון ראשון</h2>
     <p class="muted">כשנפתח החשבון הראשון של עובד מהתאגיד — מסמנים כאן, והתאגיד עובר לשלב "פעיל".</p>
@@ -731,8 +737,9 @@ function onClick(e) {
     const ev = events.find((x) => x.id === view.id);
     // ponytail: הביטול לא מחזיר את התאגיד משלב 7 — זו החלטת אפיון; בינתיים לפחות אומרים את זה
     const converted = all.find((x) => x.id === ev?.companyId)?.firstEvent === ev?.id;
-    if (ev && confirm(`לבטל את הנחיתה של ${ev.companyName} ב-${ev.date}? היא תישאר ברשומות כמבוטלת.`
-      + (converted ? '\nשימו לב: הנחיתה הזו העבירה את התאגיד לשלב פעיל, והוא יישאר פעיל. אם זו טעות — עדכנו את השלב בכרטיס.' : ''))) {
+    const what = (SIGNING[ev?.domain] || SIGNING.building).label;
+    if (ev && confirm(`לבטל את ה${what} של ${ev.companyName} ב-${dayText(ev.date)}? היא תישאר ברשומות כמבוטלת.`
+      + (converted ? `\nשימו לב: ה${what} הזו העבירה את התאגיד לשלב פעיל, והוא יישאר פעיל. אם זו טעות — עדכנו את השלב בכרטיס.` : ''))) {
       cancelEvent(ev, me).then((queued) => { if (queued) notify(QUEUED); },
         (e2) => notify(e2.code === 'permission-denied' ? 'אין הרשאה לבטל' : 'הביטול נכשל. נסו שוב', true));
     }
@@ -800,7 +807,11 @@ function onClick(e) {
   if (act === 'rmcontact') b.closest('fieldset.contact').remove();
   if (act === 'claim') {
     const c = current();
-    if (c) quickUpdate(c, { agentUid: me.uid, agentName: me.name || '' }, 'company.claim', { agentName: { from: '', to: me.name || '' } });
+    if (c && !b.disabled) {
+      b.disabled = true;
+      quickUpdate(c, { agentUid: me.uid, agentName: me.name || '' }, 'company.claim', { agentName: { from: '', to: me.name || '' } })
+        .finally(() => { b.disabled = false; });
+    }
   }
   if (act === 'release') {
     const c = current();
@@ -813,7 +824,7 @@ function onClick(e) {
     const date = document.getElementById('faDate')?.value || '';
     const err = c ? firstAccountError(c, date, todayIso()) : 'הפעולה נכשלה. נסו שוב';
     if (err) { notify(err, true); return; }
-    if (confirm(`לסמן שנפתח חשבון ראשון ב-${c.name} בתאריך ${date}? התאגיד יעבור לשלב "פעיל".`)) {
+    if (confirm(`לסמן שנפתח חשבון ראשון ב-${c.name} בתאריך ${dayText(date)}? התאגיד יעבור לשלב "פעיל".`)) {
       quickUpdate(c, { stage: 7, convertedAt: date, firstAccountAt: date }, 'company.firstAccount', { stage: { from: c.stage, to: 7 }, firstAccountAt: date });
     }
   }
