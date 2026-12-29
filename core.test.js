@@ -257,6 +257,9 @@ test('validateCompanyForm: שלב ופעולה הבאה נבדקים רק כשה
 
 test('todayIso: תאריך מקומי בפורמט YYYY-MM-DD', () => {
   assert.equal(todayIso(new Date(2026, 0, 5, 23, 30)), '2026-01-05');
+  // לפי שעון ישראל, לא לפי אזור הזמן של המכשיר: 23:30 UTC בחורף = 01:30 למחרת בישראל
+  assert.equal(todayIso(new Date('2026-12-29T23:30:00Z')), '2026-12-30');
+  assert.equal(todayIso(new Date('2026-07-01T20:59:00Z')), '2026-07-01');
 });
 
 test('weekRange: שבוע ישראלי, ראשון עד שבת', () => {

@@ -20,7 +20,7 @@ let plan = null;
 export function setDutyPlan(p) { plan = p; }
 
 export function eventRow(ev, today, showCompany = true) {
-  const gaps = ev.status === 'cancelled' ? [] : landingGaps(ev, today, plan);
+  const gaps = ev.status !== 'scheduled' ? [] : landingGaps(ev, today, plan);
   return `
     <li>
       <button type="button" class="card rowbtn" data-act="event" data-id="${esc(ev.id)}">
@@ -33,7 +33,7 @@ export function eventRow(ev, today, showCompany = true) {
 
 export function eventCardHtml(ev, { me, signers, translators, today }) {
   const row = (l, html) => (html ? `<div class="kv"><span class="muted">${l}</span><span>${html}</span></div>` : '');
-  const gaps = ev.status === 'cancelled' ? [] : landingGaps(ev, today, plan);
+  const gaps = ev.status !== 'scheduled' ? [] : landingGaps(ev, today, plan);
   const open = ev.status === 'scheduled';
   return `
     <div class="bar"><button type="button" class="secondary" data-act="back">חזרה</button></div>
@@ -59,7 +59,7 @@ export function eventCardHtml(ev, { me, signers, translators, today }) {
         ${ev.landingNotes ? `<p class="notes">${esc(ev.landingNotes)}</p>` : ''}` : ''}
       <p id="msg" role="alert"></p>
       <div class="bar">
-        ${open && can('closeLandings', me) ? '<button type="button" data-act="closeEvent">דיווח סיום</button>' : ''}
+        ${open && can('closeLandings', me) && ev.date <= today ? '<button type="button" data-act="closeEvent">דיווח סיום</button>' : ''}
         ${open && can('createLandings', me) ? '<button type="button" class="secondary" data-act="editEvent">עריכה</button><button type="button" class="danger" data-act="cancelEvent">ביטול הנחיתה</button>' : ''}
       </div>
     </article>`;

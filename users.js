@@ -16,7 +16,8 @@ export function renderUsers(root, me, onBack) {
 async function showList(flash = '') {
   const { root } = ctx;
   root.onclick = null;
-  root.innerHTML = '<h1>ניהול משתמשים</h1><p class="muted" role="status">טוען…</p>';
+  root.innerHTML = '<h1>ניהול משתמשים</h1><p class="muted" role="status" id="usersLoading">טוען…</p>';
+  const loading = document.getElementById('usersLoading');
   try {
     const snap = await getDocs(collection(db, 'users'));
     users = snap.docs
@@ -24,11 +25,13 @@ async function showList(flash = '') {
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'he'));
     await syncTeam();
   } catch (e) {
+    if (!loading.isConnected) return;
     root.innerHTML = `<h1>ניהול משתמשים</h1><p role="alert">טעינת המשתמשים נכשלה (${esc(e.code || e.message)}).</p>
       <button type="button" class="secondary" data-act="back">חזרה</button>`;
     root.onclick = onClick;
     return;
   }
+  if (!loading.isConnected) return; // המשתמש כבר עבר למסך אחר
 
   root.innerHTML = `
     <h1>ניהול משתמשים</h1>
@@ -215,6 +218,21 @@ async function syncTeam() {
     if (!t || t.name !== w.name || t.profile !== w.profile || String(t.domains) !== String(w.domains)) { batch.set(doc(db, 'team', u.uid), teamOf(u)); n++; }
   }
   for (const uid of team.keys()) if (!users.some((u) => u.uid === uid)) { batch.delete(doc(db, 'team', uid)); n++; }
+  // הרשאה שנוספה למערכת אחרי שהמשתמש נוצר: משלימים את ברירת המחדל של הפרופיל, בלי לגעת בערך קיים.
+  // בלי זה המסך מציג כפתור (ברירת מחדל) והשרת דוחה (קורא רק ערך מפורש).
+  for (const u of users) {
+    const def = permsForProfile(u.profile);
+    const missing = PERMISSIONS.map((p) => p.key).filter((k) => typeof u.perms?.[k] !== 'boolean');
+    if (!missing.length) continue;
+    const perms = { ...Object.fromEntries(missing.map((k) => [k, !!def[k]])), ...u.perms };
+    batch.update(doc(db, 'users', u.uid), { perms });
+    batch.set(doc(collection(db, 'auditLog')), {
+      at: serverTimestamp(), by: ctx.me.uid, byName: ctx.me.name || '',
+      action: 'user.update', target: u.uid, targetName: u.name,
+      changes: Object.fromEntries(missing.map((k) => [`perms.${k}`, { from: null, to: perms[k] }])),
+    });
+    u.perms = perms; n += 2;
+  }
   if (n) await batch.commit();
 }
 

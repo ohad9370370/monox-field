@@ -20,6 +20,7 @@ import { rewardsHtml, drawRewardForm, resolveReward } from './rewards.js';
 import { performanceHtml, drawSettingsForm } from './performance.js';
 import { db, commit } from './firebase.js';
 import { loadMeetings, meetingsHtml, drawMeetingForm } from './meetings.js';
+import { currentLang } from './i18n.js';
 
 const EDITABLE = ['name', 'sector', 'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
   'stage', 'health', 'nextAction'];
@@ -80,7 +81,7 @@ function subscribe() {
   const qm = query(collection(db, 'meetings'), where('domain', 'in', domains));
   unsubMine = onSnapshot(qm, (snap) => {
     mine = snap.docs.map((d) => d.data());
-    if (view.name === 'today' || view.name === 'performance') redraw();
+    if (['today', 'performance', 'calendar'].includes(view.name)) redraw();
   }, () => { mine = 'error'; if (view.name === 'today') redraw(); });
   for (const d of domains) {
     unsubMore.push(onSnapshot(doc(db, 'settings', d), (snap) => { settings[d] = snap.exists() ? snap.data() : null; redraw(); },
@@ -128,13 +129,28 @@ function updateGapBadge() {
   const tab = document.getElementById('landings');
   if (!tab || !ctx || !can('viewCoverage', ctx.me)) return;
   const today = todayIso();
-  const n = coverageWindow(liveEvents(), today).filter((e) => landingGaps(e, today, plan).length).length;
-  tab.textContent = n ? `נחיתות (${n} עם פערים)` : 'נחיתות';
+  const n = coverageWindow(liveEvents(), today).filter((e) => e.status === 'scheduled' && landingGaps(e, today, plan).length).length;
+  // מספר על האייקון; הכפתור עצמו (אייקון + תווית) לא נדרס
+  let b = tab.querySelector('.badge');
+  if (!n) { b?.remove(); tab.removeAttribute('aria-label'); return; }
+  if (!b) { b = document.createElement('span'); b.className = 'badge'; b.setAttribute('aria-hidden', 'true'); tab.append(b); }
+  b.textContent = String(n);
+  tab.setAttribute('aria-label', `נחיתות (${n} עם פערים)`);
 }
 
 // טופס פתוח לא מצויר מחדש — אחרת מה שהמשתמש מקליד נמחק
+// עדכון חי לא גונב פוקוס: ברשימה מתעדכנות רק התוצאות; בשאר — הפוקוס והסמן חוזרים לשדה
 function redraw() {
-  if (ctx && !FORMS.includes(view.name)) draw();
+  if (!ctx || FORMS.includes(view.name)) return;
+  if (view.name === 'list' && document.getElementById('q')) { drawResults(); return; }
+  const a = document.activeElement;
+  const keep = a?.id && ctx.root.contains(a) && a.matches('input, textarea') ? { id: a.id, s: a.selectionStart, e: a.selectionEnd } : null;
+  draw();
+  if (!keep) return;
+  const n = document.getElementById(keep.id);
+  if (!n) return;
+  n.focus({ preventScroll: true });
+  try { n.setSelectionRange(keep.s, keep.e); } catch { /* שדה תאריך — אין סמן */ }
 }
 
 function draw() {
@@ -169,7 +185,7 @@ function drawLandings() {
   root.onclick = onClick;
   const today = todayIso();
   let list = view.allEvents ? liveEvents().sort((a, b) => b.date.localeCompare(a.date)) : coverageWindow(liveEvents(), today);
-  if (view.onlyGaps) list = list.filter((e) => e.status !== 'cancelled' && landingGaps(e, today, plan).length);
+  if (view.onlyGaps) list = list.filter((e) => e.status === 'scheduled' && landingGaps(e, today, plan).length);
   root.innerHTML = `
     <div class="bar">
       ${can('createLandings', me) ? '<button type="button" data-act="newEvent">נחיתה חדשה</button>' : ''}
@@ -277,6 +293,7 @@ function drawToday() {
   const shown = view.all ? my : my.slice(0, MY_CAP);
   const naLine = (c) => (c.nextAction?.what ? `${esc(c.nextAction.what)} · <span dir="ltr">${esc(c.nextAction.date)}</span>` : 'אין פעולה הבאה');
   root.innerHTML = `
+    ${greetHtml(me)}
     ${weekHtml(me, today)}
     <h2>להיום</h2>
     ${todayEvents.length ? `<ul class="list">${todayEvents.map((e) => eventRow(e, today)).join('')}</ul>` : ''}
@@ -303,6 +320,18 @@ function clustersHtml(me) {
   return `<h2>ימי שטח מוצעים</h2>
     <ul class="list">${cl.map((x) => `<li class="card cluster"><span><strong>${esc(x.city)}</strong> <span class="muted">· ${esc(x.companies.length)} תאגידים</span></span>
       <button type="button" class="secondary" data-act="routeCluster" data-city="${esc(x.city)}">לתכנן מסלול</button></li>`).join('')}</ul>`;
+}
+
+// ברכה ותאריך בראש "היום שלי" — לפי שעון ישראל, התאריך בשפת המסך
+function greetHtml(me) {
+  const now = new Date();
+  const h = Number(now.toLocaleString('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' }));
+  const g = h < 5 || h >= 21 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : 'ערב טוב';
+  const locale = { he: 'he-IL', en: 'en-GB', th: 'th-TH' }[currentLang()] || 'he-IL';
+  const date = now.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Jerusalem' });
+  const first = String(me.name || '').trim().split(/\s+/)[0];
+  return `<div class="greet"><p class="muted" data-i18n="off">${esc(date)}</p>
+    <h1><span>${g}</span>${first ? `, <span data-i18n="off">${esc(first)}</span>` : ''}</h1></div>`;
 }
 
 function weekHtml(me, today) {
@@ -425,6 +454,7 @@ function drawCard(c) {
       const box = document.getElementById('meetings');
       if (box) box.innerHTML = meetingsHtml(list, c.domain);
     }, () => {
+      meetings.id = null; // בציור הבא — ניסיון חוזר, ולא "טוען…" לתמיד
       const box = document.getElementById('meetings');
       if (box) box.innerHTML = '<p role="alert">טעינת הפגישות נכשלה.</p>';
     });
@@ -699,7 +729,10 @@ function onClick(e) {
   }
   if (act === 'cancelEvent') {
     const ev = events.find((x) => x.id === view.id);
-    if (ev && confirm(`לבטל את הנחיתה של ${ev.companyName} ב-${ev.date}? היא תישאר ברשומות כמבוטלת.`)) {
+    // ponytail: הביטול לא מחזיר את התאגיד משלב 7 — זו החלטת אפיון; בינתיים לפחות אומרים את זה
+    const converted = all.find((x) => x.id === ev?.companyId)?.firstEvent === ev?.id;
+    if (ev && confirm(`לבטל את הנחיתה של ${ev.companyName} ב-${ev.date}? היא תישאר ברשומות כמבוטלת.`
+      + (converted ? '\nשימו לב: הנחיתה הזו העבירה את התאגיד לשלב פעיל, והוא יישאר פעיל. אם זו טעות — עדכנו את השלב בכרטיס.' : ''))) {
       cancelEvent(ev, me).then((queued) => { if (queued) notify(QUEUED); },
         (e2) => notify(e2.code === 'permission-denied' ? 'אין הרשאה לבטל' : 'הביטול נכשל. נסו שוב', true));
     }

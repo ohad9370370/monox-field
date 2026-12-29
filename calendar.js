@@ -77,6 +77,6 @@ export function downloadIcs(agent, today, data) {
   const a = document.createElement('a');
   a.href = url; a.download = `monox-${today}.ics`;
   document.body.append(a); a.click(); a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 10000); // מיד — Safari בטלפון מבטל את ההורדה
   return true;
 }

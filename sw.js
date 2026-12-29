@@ -4,13 +4,14 @@ const CACHE = 'monox-v1';
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.json', 'icon-192.png', 'icon-512.png',
-  'app.js', 'core.js', 'firebase.js', 'companies.js', 'meetings.js', 'users.js', 'backup.js', 'events.js', 'resources.js', 'rewards.js', 'performance.js', 'rotation.js', 'calendar.js', 'route.js', 'i18n.js', 'i18n-dict.js', 'audit.js',
+  'app.js', 'core.js', 'firebase.js', 'companies.js', 'meetings.js', 'users.js', 'backup.js', 'events.js', 'resources.js', 'rewards.js', 'performance.js', 'rotation.js', 'calendar.js', 'route.js', 'i18n.js', 'i18n-dict.js', 'audit.js', 'icons.js',
   SDK + 'firebase-app.js', SDK + 'firebase-auth.js', SDK + 'firebase-firestore.js',
 ];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
+  // מהשרת, לא ממטמון הדפדפן (GitHub Pages שומר 10 דקות) — אחרת התקנה אחרי עדכון מביאה קבצים ישנים
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
 });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
@@ -28,6 +29,7 @@ async function cacheFirst(request) {
 // הקבצים שלנו: רשת קודם, כדי שעדכון שעלה לאתר יגיע מיד. קליטה חלשה — אחרי 4 שניות מהמטמון
 async function networkFirst(request) {
   const net = fetch(request, { cache: 'no-cache' }).then(keep(request));
+  net.catch(() => {}); // כשהמטמון עונה, כישלון הרשת אינו שגיאה
   try {
     const res = await Promise.race([net, new Promise((r) => setTimeout(r, 4000))]);
     if (res) return res;

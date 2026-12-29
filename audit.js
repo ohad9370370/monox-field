@@ -13,6 +13,8 @@ export async function renderAudit(root, me, domain = '') {
   const choices = admin ? ['', ...mine] : mine.length > 1 ? ['', ...mine] : [];
   root.innerHTML = `<h1>יומן שינויים</h1>${pickerHtml(choices, domain, admin)}<p class="muted" role="status">טוען…</p>`;
   bindPicker(root, me);
+  // המשתמש עשוי לעבור מסך לפני שהתשובה חוזרת: כותבים רק אם שורת הטעינה הזו עדיין על המסך
+  const status = root.querySelector('[role=status]');
   const scope = domain ? [domain] : mine;
   let rows;
   try {
@@ -22,10 +24,11 @@ export async function renderAudit(root, me, domain = '') {
       : query(base, where('domain', 'in', scope), orderBy('at', 'desc'), limit(LIMIT));
     rows = (await getDocs(q)).docs.map((d) => d.data());
   } catch (e) {
-    root.querySelector('[role=status]').textContent = `טעינת היומן נכשלה (${e.code || e.message}).`;
+    if (status.isConnected) status.textContent = `טעינת היומן נכשלה (${e.code || e.message}).`;
     return;
   }
-  root.querySelector('[role=status]').outerHTML = rows.length ? `
+  if (!status.isConnected) return;
+  status.outerHTML = rows.length ? `
     <p class="muted">${esc(rows.length)} הרשומות האחרונות</p>
     <ul class="list">${rows.map(rowHtml).join('')}</ul>` : '<p class="muted">אין רשומות.</p>';
 }

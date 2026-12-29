@@ -46,7 +46,11 @@ service cloud.firestore {
     match /auditLog/{id} {
       allow read: if isAdmin()
         || (isMember() && hasPerm('viewAudit') && resource.data.domain in me().domains);
-      allow create: if signedIn()
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['at', 'by', 'byName', 'action', 'target', 'targetName', 'changes', 'domain'])
+        && request.resource.data.byName is string && request.resource.data.byName.size() <= 60
+        && request.resource.data.action is string && request.resource.data.action.size() <= 40
+        && request.resource.data.get('targetName', '') is string && request.resource.data.get('targetName', '').size() <= 200
         && request.resource.data.by == request.auth.uid
         && request.resource.data.at == request.time
         && (!('domain' in request.resource.data) || (isMember() && request.resource.data.domain in me().domains));
@@ -189,7 +193,14 @@ service cloud.firestore {
         && request.resource.data.deletedAt == null
         && (request.resource.data.agentUid in ['', request.auth.uid] || hasPerm('manageUsers'))
         // תאגיד חדש מתחיל בשלב 1; רק הייבוא (מנהל משתמשים) מביא שלב מהדמו
-        && (request.resource.data.stage == 1 || hasPerm('manageUsers'));
+        && (request.resource.data.stage == 1 || hasPerm('manageUsers'))
+        // תגמול, המרה וסימון ייבוא לא נכנסים ביצירה — אחרת עוקפים את התקרה, את האישור ואת ספירת הלידים
+        && (hasPerm('manageUsers') || (request.resource.data.get('rewards', null) == null
+            && request.resource.data.get('rewardRequest', null) == null
+            && request.resource.data.get('convertedAt', null) == null
+            && request.resource.data.get('firstEvent', null) == null
+            && request.resource.data.get('firstAccountAt', null) == null
+            && request.resource.data.get('legacy', null) == null));
 
       allow update: if isMember()
         && resource.data.domain in me().domains
@@ -199,6 +210,8 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && (!changedKeys().hasAny(['deletedAt', 'deletedBy']) || hasPerm('editAllCompanies'))
         && (!changedKeys().hasAny(['agentUid']) || okAgentChange())
+        && (!changedKeys().hasAny(['agentName']) || changedKeys().hasAny(['agentUid']))
+        && !changedKeys().hasAny(['legacy'])
         && (okStage(resource.data.stage, request.resource.data.stage) || converting(id) || careConverting())
         && (!changedKeys().hasAny(['convertedAt', 'firstEvent']) || converting(id)
             || (careConverting() && !changedKeys().hasAny(['firstEvent'])))
@@ -326,7 +339,8 @@ service cloud.firestore {
         && d.signedTotal is int && d.signedTotal >= 0 && d.signedTotal <= d.arrived
         && d.signerResults is list && d.signerResults.size() <= 50
         && d.landingNotes is string && d.landingNotes.size() <= 2000
-        && d.closedBy == request.auth.uid && d.closedAt == request.time;
+        && d.closedBy == request.auth.uid && d.closedAt == request.time
+        && timestamp.date(int(d.date.split('-')[0]), int(d.date.split('-')[1]), int(d.date.split('-')[2])) < request.time + duration.value(1, 'd');
     }
 
     // לפי החישוב; או עקיפה בשמי עם overrideStaffing; או בלי לגעת באיוש שמישהו אחר קבע

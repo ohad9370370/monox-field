@@ -7,6 +7,7 @@ import { showCompanies, hideCompanies, stopCompanies } from './companies.js';
 import { downloadBackup, lastBackup, BACKUP_DUE_DAYS } from './backup.js';
 import { renderAudit } from './audit.js';
 import { startI18n, langPickerHtml, bindLangPicker } from './i18n.js';
+import { icon } from './icons.js';
 
 window.__monoxBooted = true;
 startI18n();
@@ -25,7 +26,9 @@ addEventListener('error', () => {
 });
 
 const root = document.getElementById('app');
-const TITLE = '<h1>מונוקס — ניהול שטח</h1>';
+const LOGO = `<span class="logo" aria-hidden="true">${icon('building')}</span>`;
+const BRAND = `<div class="brand">${LOGO}<div><strong>מונוקס</strong><span>ניהול שטח</span></div></div>`;
+const TITLE = `<div class="hero">${LOGO}<h1>מונוקס — ניהול שטח</h1><p>כניסה לצוות השטח</p></div>`;
 
 // התקנה למסך הבית ופתיחה בלי קליטה. רק קוד במטמון הזה — הנתונים במטמון של Firestore
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
@@ -68,7 +71,7 @@ function renderLogin() {
       <button type="submit">כניסה</button>
       <button type="button" id="forgot" class="link">שכחתי סיסמה</button>
     </form>
-    <p>${langPickerHtml()}</p>`;
+    <p class="lang-row">${langPickerHtml()}</p>`;
   bindLangPicker();
   const form = document.getElementById('login');
   const msg = document.getElementById('msg');
@@ -102,35 +105,85 @@ function renderLogin() {
   });
 }
 
+// סדר העדיפות בניווט: ארבעת הראשונים שמותרים למשתמש — בפס התחתון, השאר בגיליון "עוד".
+// הכפתורים שומרים על ה-id הישן, כך שכל המאזינים למטה לא השתנו. screen=false: פעולה, לא מסך.
+const NAV = [
+  ['today', 'היום שלי', 'home', (u) => can('viewSchedule', u)],
+  ['companies', 'תאגידים', 'building', () => true],
+  ['landings', 'נחיתות', 'landing', (u) => (u.domains || []).some(hasSigning)],
+  ['calendar', 'יומן', 'calendar', (u) => can('viewCalendar', u)],
+  ['route', 'מסלול', 'route', (u) => can('viewRoute', u)],
+  ['rotation', 'סבב', 'rotation', (u) => can('viewRotation', u) && (u.domains || []).includes('building')],
+  ['performance', 'ביצועים', 'chart', (u) => can('viewPerformance', u)],
+  ['resources', 'מחתימים ומתורגמנים', 'people', (u) => can('manageResources', u)],
+  ['users', 'ניהול משתמשים', 'shield', (u) => can('manageUsers', u)],
+  ['audit', 'יומן שינויים', 'history', (u) => can('viewAudit', u) || can('manageUsers', u)],
+  ['backup', 'גיבוי', 'download', (u) => can('manageUsers', u), false],
+];
+
 function renderHome(user) {
   const profile = USER_PROFILES[user.profile];
+  const items = NAV.filter(([, , , ok]) => ok(user));
+  const primary = items.filter(([, , , , screen]) => screen !== false).slice(0, 4);
+  const rest = items.filter((it) => !primary.includes(it));
+  const initials = String(user.name || user.email || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('');
+  const btn = (cls) => ([id, label, ico, , screen]) =>
+    `<button type="button" class="${cls}" id="${id}" ${screen === false ? '' : 'data-nav'}>${icon(ico)}<span>${label}</span></button>`;
   root.innerHTML = `
     <header class="top">
-      <div>
-        <strong>${esc(user.name || user.email)}</strong>
-        <span class="muted">· ${esc(profile ? profile.label : '')}</span>
-      </div>
-      <div class="bar">
-        ${can('viewSchedule', user) ? '<button type="button" class="secondary" id="today">היום שלי</button>' : ''}
-        <button type="button" class="secondary" id="companies">תאגידים</button>
-        ${(user.domains || []).some(hasSigning) ? '<button type="button" class="secondary" id="landings">נחיתות</button>' : ''}
-        ${can('viewCalendar', user) ? '<button type="button" class="secondary" id="calendar">יומן</button>' : ''}
-        ${can('viewRotation', user) && (user.domains || []).includes('building') ? '<button type="button" class="secondary" id="rotation">סבב</button>' : ''}
-        ${can('viewRoute', user) ? '<button type="button" class="secondary" id="route">מסלול</button>' : ''}
-        ${can('viewPerformance', user) ? '<button type="button" class="secondary" id="performance">ביצועים</button>' : ''}
-        ${can('manageResources', user) ? '<button type="button" class="secondary" id="resources">מחתימים ומתורגמנים</button>' : ''}
-        ${can('manageUsers', user) ? '<button type="button" class="secondary" id="users">ניהול משתמשים</button><button type="button" class="secondary" id="backup">גיבוי</button>' : ''}
-        ${can('viewAudit', user) || can('manageUsers', user) ? '<button type="button" class="secondary" id="audit">יומן שינויים</button>' : ''}
-        ${logoutButton()}
+      <div class="top-in">
+        ${BRAND}
+        <button type="button" class="avatar" id="openMore" aria-haspopup="dialog" aria-label="תפריט"><span data-i18n="off">${esc(initials)}</span></button>
       </div>
     </header>
     <p id="offline" class="offline" role="status" hidden>אין קליטה. אפשר להמשיך לעבוד — מה שתשמרו יישלח כשהקליטה תחזור.</p>
     <p id="backupDue" class="offline" role="status" hidden></p>
-    <div id="view"></div>`;
+    <div id="view"></div>
+    <nav class="tabbar" aria-label="ניווט ראשי">
+      ${primary.map(btn('tab')).join('')}
+      <button type="button" class="tab" id="moreBtn" aria-haspopup="dialog">${icon('grid')}<span>עוד</span></button>
+    </nav>
+    <dialog id="more" class="sheet" aria-label="תפריט">
+      <div class="sheet-head">
+        <span class="avatar" aria-hidden="true" data-i18n="off">${esc(initials)}</span>
+        <div class="who"><strong>${esc(user.name || user.email)}</strong><span class="muted">${esc(profile ? profile.label : '')}</span></div>
+        <button type="button" class="icon-btn" id="closeMore" aria-label="סגירה">${icon('x')}</button>
+      </div>
+      ${rest.length ? `<div class="tiles">${rest.map(btn('tile')).join('')}</div>` : ''}
+      <div class="sheet-foot">
+        ${langPickerHtml()}
+        <button type="button" id="logout" class="danger">${icon('logout', 'flip')}<span>יציאה</span></button>
+      </div>
+    </dialog>`;
   bindLogout();
   syncOnline();
   if (can('manageUsers', user)) showBackupDue();
   const view = document.getElementById('view');
+  const more = document.getElementById('more');
+  const markNav = (id) => {
+    for (const b of document.querySelectorAll('[data-nav], #moreBtn')) b.removeAttribute('aria-current');
+    const inBar = document.querySelector(`.tabbar #${id}[data-nav]`);
+    (inBar || document.getElementById('moreBtn')).setAttribute('aria-current', 'page');
+    // שם המסך בכותרת — כך תמיד ברור איפה נמצאים
+    const sub = document.querySelector('.top .brand div span');
+    if (sub) sub.textContent = NAV.find(([k]) => k === id)?.[1] || 'ניהול שטח';
+  };
+  const openMore = () => more.showModal();
+  document.getElementById('moreBtn').addEventListener('click', openMore);
+  document.getElementById('openMore').addEventListener('click', openMore);
+  document.getElementById('closeMore').addEventListener('click', () => more.close());
+  more.addEventListener('click', (e) => { if (e.target === more) more.close(); }); // לחיצה על הרקע
+  const onNav = (e) => {
+    const b = e.target.closest('button[data-nav]');
+    if (!b) return;
+    markNav(b.id);
+    if (more.open) more.close();
+    scrollTo({ top: 0 });
+  };
+  document.querySelector('.tabbar').addEventListener('click', onNav);
+  more.addEventListener('click', onNav);
+  document.getElementById('backup')?.addEventListener('click', () => more.open && more.close());
+  markNav(can('viewSchedule', user) ? 'today' : 'companies');
   showCompanies(view, user, can('viewSchedule', user) ? 'today' : 'list');
   document.getElementById('today')?.addEventListener('click', () => showCompanies(view, user, 'today'));
   document.getElementById('companies').addEventListener('click', () => showCompanies(view, user, 'list'));
@@ -151,6 +204,7 @@ function renderHome(user) {
     try {
       const n = await downloadBackup(user);
       alert(`הגיבוי ירד: ${n.companies} תאגידים, ${n.meetings} פגישות, ${n.events} נחיתות, ${n.users} משתמשים, ${n.auditLog} רשומות יומן.`
+        + (n.missing.length ? `\nבגיבוי אין את המחלקות שאינך משויך אליהן: ${n.missing.join(', ')}.` : '')
         + (n.notRecorded ? `\nהקובץ ירד, אבל רישום הגיבוי נכשל (${n.notRecorded}). התזכורת לא תתאפס.` : ''));
       showBackupDue();
     } catch (err) {

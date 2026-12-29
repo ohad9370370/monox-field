@@ -175,7 +175,7 @@ export const OUTCOMES = { positive: 'חיובית', neutral: 'ניטרלית', c
 
 // היום כ-YYYY-MM-DD לפי השעון המקומי (toISOString היה נותן את אתמול אחרי חצות UTC)
 export function todayIso(d = new Date()) {
-  return d.toLocaleDateString('sv-SE');
+  return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }); // "היום" של המחלקה, גם בטלפון שמכוון לאזור אחר
 }
 
 // תקוע = שלב פעיל בלי פעולה הבאה עם תאריך. מוקפא גובר על הכול.
@@ -562,7 +562,7 @@ export function validateClose(f) {
 export function isoDay(v) {
   if (!v) return '';
   if (typeof v === 'string') return v.slice(0, 10);
-  return v.seconds ? new Date(v.seconds * 1000).toLocaleDateString('sv-SE') : '';
+  return v.seconds ? new Date(v.seconds * 1000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' }) : '';
 }
 
 export function periodRange(mode, today) {

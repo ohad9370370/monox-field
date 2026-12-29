@@ -19,7 +19,7 @@ export function rewardsHtml(c, me, caps) {
     <div class="bar">
       ${mayEdit ? '<button type="button" class="secondary" data-act="rewardEdit">עדכון תנאים</button>' : ''}
       ${req && can('approveRewards', me) ? '<button type="button" data-act="rewardApprove">אישור הבקשה</button><button type="button" class="danger" data-act="rewardReject">דחייה</button>' : ''}
-      ${req && req.by === me.uid && !can('approveRewards', me) ? '<button type="button" class="secondary" data-act="rewardWithdraw">ביטול הבקשה</button>' : ''}
+      ${req && req.by === me.uid && canEditCompany(c, me) && !can('approveRewards', me) ? '<button type="button" class="secondary" data-act="rewardWithdraw">ביטול הבקשה</button>' : ''}
     </div>
     ${!can('approveRewards', me) && mayEdit ? `<p class="muted">התקרה במחלקה: ${line(caps)}. העלאה מעל התנאים הקיימים נשלחת לאישור.</p>` : ''}`;
 }

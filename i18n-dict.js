@@ -450,6 +450,21 @@ export const DICT = {
   'הקובץ ירד, אבל רישום הגיבוי נכשל ({0}). התזכורת לא תתאפס.': { en: 'The file downloaded, but recording the backup failed ({0}). The reminder will not reset.', th: 'ดาวน์โหลดไฟล์แล้ว แต่บันทึกการสำรองข้อมูลไม่สำเร็จ ({0}) การแจ้งเตือนจะไม่ถูกรีเซ็ต' },
   'משהו השתבש במסך. מה שכבר נשמר לא אבד.': { en: 'Something went wrong on the screen. What was already saved is not lost.', th: 'เกิดข้อผิดพลาดบนหน้าจอ ข้อมูลที่บันทึกแล้วไม่สูญหาย' },
   'רענון': { en: 'Refresh', th: 'รีเฟรช' },
+  'בגיבוי אין את המחלקות שאינך משויך אליהן: {0}.': { en: 'The backup does not include departments you are not assigned to: {0}.', th: 'ข้อมูลสำรองไม่รวมแผนกที่คุณไม่ได้สังกัด: {0}' },
+  'שימו לב: הנחיתה הזו העבירה את התאגיד לשלב פעיל, והוא יישאר פעיל. אם זו טעות — עדכנו את השלב בכרטיס.': { en: 'Note: this landing moved the company to Active, and it will stay Active. If that was a mistake, update the stage on the company card.', th: 'หมายเหตุ: การมาถึงนี้ทำให้บริษัทเปลี่ยนเป็นสถานะใช้งาน และจะยังคงสถานะนี้ หากผิดพลาด ให้แก้ไขขั้นตอนในบัตรบริษัท' },
+
+  // ---------- עיצוב חדש: ניווט ----------
+  'עוד': { en: 'More', th: 'เพิ่มเติม' },
+  'תפריט': { en: 'Menu', th: 'เมนู' },
+  'סגירה': { en: 'Close', th: 'ปิด' },
+  'ניווט ראשי': { en: 'Main navigation', th: 'การนำทางหลัก' },
+  'מונוקס': { en: 'Monox', th: 'Monox' },
+  'ניהול שטח': { en: 'Field management', th: 'การจัดการภาคสนาม' },
+  'כניסה לצוות השטח': { en: 'Field team sign-in', th: 'เข้าสู่ระบบทีมภาคสนาม' },
+  'בוקר טוב': { en: 'Good morning', th: 'สวัสดีตอนเช้า' },
+  'צהריים טובים': { en: 'Good afternoon', th: 'สวัสดีตอนบ่าย' },
+  'ערב טוב': { en: 'Good evening', th: 'สวัสดีตอนเย็น' },
+  'לילה טוב': { en: 'Good night', th: 'ราตรีสวัสดิ์' },
 
   // ---------- שלב 8: סיעוד, יעד פגישות, יומן שינויים ----------
   'חשבון ראשון': { en: 'First account', th: 'บัญชีแรก' },
