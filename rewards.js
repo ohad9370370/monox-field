@@ -26,7 +26,7 @@ export function rewardsHtml(c, me, caps) {
 
 function audit(batch, me, action, c, changes) {
   batch.set(doc(collection(db, 'auditLog')), {
-    at: serverTimestamp(), by: me.uid, byName: me.name || '', action, target: c.id, targetName: c.name, changes,
+    at: serverTimestamp(), by: me.uid, byName: me.name || '', action, target: c.id, targetName: c.name, changes, domain: c.domain,
   });
 }
 

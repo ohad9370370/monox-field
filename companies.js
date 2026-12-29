@@ -7,7 +7,7 @@ import {
   esc, can, DOMAINS, SECTORS, sectorsOf, fitSector, stageLabel, telHref, waHref,
   searchCompanies, canEditCompany, canClaimCompany, validateCompanyForm, diffFields,
   companyFlag, FLAGS, HEALTH, manualStages, todayIso, ACTIVE_STAGES,
-  USER_PROFILES, WEEKLY_MEETING_TARGET, meetingsInWeek, byUrgency,
+  USER_PROFILES, meetingTargetFor, firstAccountError, meetingsInWeek, byUrgency,
   hasSigning, SIGNING, coverageWindow, landingGaps, scoreboard, companyScore, valueTier, scoreVerdict, VALUE_TIERS,
   knownAgents, capsFor, addDays, cityClusters,
 } from './core.js';
@@ -313,8 +313,9 @@ function weekHtml(me, today) {
   if (USER_PROFILES[me.profile]?.role !== 'field') {
     return `<div class="card week"><span class="muted">הפעילות שלי השבוע</span><strong>${esc(done)} פגישות</strong></div>`;
   }
-  const t = WEEKLY_MEETING_TARGET;
-  const note = done >= t ? '<span class="ok">היעד הושג. ארבע הן רצפה — כל פגישה נוספת נספרת.</span>'
+  // ponytail: איש שטח בכמה מחלקות נמדד לפי הראשונה. היום אין כזה
+  const t = meetingTargetFor(settings[(me.domains || [])[0]]);
+  const note = done >= t ? '<span class="ok">היעד הושג. היעד הוא רצפה — כל פגישה נוספת נספרת.</span>'
     : `<span class="flag-attention">חסרות ${esc(t - done)} פגישות ליעד.</span>`;
   return `<div class="card week">
     <span class="muted">פגישות השבוע</span>
@@ -451,6 +452,7 @@ function drawCard(c) {
         ${scoreHtml(sc, valueTier(sc), scoreVerdict(sc, c.domain), VALUE_TIERS[valueTier(sc)], c)}
         ${mineEvents.length ? `<ul class="list">${mineEvents.map((e) => eventRow(e, today, false)).join('')}</ul>` : ''}
         ${can('createLandings', me) ? `<div class="bar"><button type="button" class="secondary" data-act="newEvent">${esc(SIGNING[c.domain].label)} חדשה</button></div>` : ''}` : ''}
+      ${c.domain === 'care' ? firstAccountHtml(c, editable, today) : ''}
       ${rewardsHtml(c, me, capsFor(settings[c.domain]))}
       <h2>פגישות</h2>
       <div id="meetings">${meetingsHtml(meetings.list, c.domain)}</div>
@@ -462,6 +464,16 @@ function drawCard(c) {
         ${editable && can('editAllCompanies', me) ? '<button type="button" class="danger" data-act="delete">מחיקה</button>' : ''}
       </div>
     </article>`;
+}
+
+// סיעוד: החשבון הראשון שנפתח מעביר לפעיל (אין שם החתמה קבוצתית)
+function firstAccountHtml(c, editable, today) {
+  if (c.firstAccountAt) return `<h2>חשבון ראשון</h2><p>נפתח חשבון ראשון: <span dir="ltr">${esc(c.firstAccountAt)}</span></p>`;
+  if (c.stage === 7) return '';
+  return `<h2>חשבון ראשון</h2>
+    <p class="muted">כשנפתח החשבון הראשון של עובד מהתאגיד — מסמנים כאן, והתאגיד עובר לשלב "פעיל".</p>
+    ${editable ? `<div class="bar"><label>תאריך <input type="date" id="faDate" value="${esc(today)}" max="${esc(today)}"></label>
+      <button type="button" class="secondary" data-act="firstAccount">נפתח חשבון ראשון</button></div>` : ''}`;
 }
 
 // ---------- טופס ----------
@@ -561,7 +573,7 @@ function audit(batch, action, c, changes) {
   const { me } = ctx;
   batch.set(doc(collection(db, 'auditLog')), {
     at: serverTimestamp(), by: me.uid, byName: me.name || '',
-    action, target: c.id, targetName: c.name, changes,
+    action, target: c.id, targetName: c.name, changes, domain: c.domain,
   });
 }
 
@@ -589,7 +601,7 @@ async function save(form, c) {
         createdAt: serverTimestamp(), createdBy: me.uid, ...stamp, deletedAt: null,
       };
       batch.set(ref, record);
-      audit(batch, 'company.create', { id, name: f.name }, { created: { ...fields, agentName: record.agentName } });
+      audit(batch, 'company.create', { id, name: f.name, domain: f.domain }, { created: { ...fields, agentName: record.agentName } });
     } else {
       id = c.id;
       // ברירות המחדל של שדות שנוספו בשלב 3 — אחרת כל עריכה ראשונה נרשמת כשינוי שלהם
@@ -597,7 +609,7 @@ async function save(form, c) {
       if (!Object.keys(changes).length) { view = { ...view, name: 'card', id }; draw(); return; }
       const update = Object.fromEntries(EDITABLE.map((k) => [k, f[k]]));
       batch.update(doc(db, 'companies', id), { ...update, ...stamp });
-      audit(batch, 'company.update', { id, name: f.name }, changes);
+      audit(batch, 'company.update', { id, name: f.name, domain: c.domain }, changes);
     }
     queued = await commit(batch);
   } catch (e) {
@@ -761,6 +773,15 @@ function onClick(e) {
     const c = current();
     if (c && confirm(`לשחרר את הבעלות על ${c.name}? התאגיד יחזור להיות לא משויך.`)) {
       quickUpdate(c, { agentUid: '', agentName: '' }, 'company.release', { agentName: { from: c.agentName || '', to: '' } });
+    }
+  }
+  if (act === 'firstAccount') {
+    const c = current();
+    const date = document.getElementById('faDate')?.value || '';
+    const err = c ? firstAccountError(c, date, todayIso()) : 'הפעולה נכשלה. נסו שוב';
+    if (err) { notify(err, true); return; }
+    if (confirm(`לסמן שנפתח חשבון ראשון ב-${c.name} בתאריך ${date}? התאגיד יעבור לשלב "פעיל".`)) {
+      quickUpdate(c, { stage: 7, convertedAt: date, firstAccountAt: date }, 'company.firstAccount', { stage: { from: c.stage, to: 7 }, firstAccountAt: date });
     }
   }
   if (act === 'delete') {

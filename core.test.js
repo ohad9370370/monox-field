@@ -48,10 +48,10 @@ test('esc: ריק ולא-מחרוזת', () => {
   assert.equal(esc('תאגיד א'), 'תאגיד א');
 });
 
-test('הרשאות: 17 מפתחות, וכל פרופיל מגדיר את כולם', () => {
+test('הרשאות: 18 מפתחות (17 מהדמו + יומן שינויים, שלב 8), וכל פרופיל מגדיר את כולם', () => {
   const keys = PERMISSIONS.map((p) => p.key);
-  assert.equal(keys.length, 17);
-  assert.equal(new Set(keys).size, 17);
+  assert.equal(keys.length, 18);
+  assert.equal(new Set(keys).size, 18);
   for (const profile of Object.keys(USER_PROFILES)) {
     assert.deepEqual(Object.keys(permsForProfile(profile)).sort(), [...keys].sort(), profile);
   }
@@ -505,8 +505,8 @@ test('validateRewards ו-validateSettings', () => {
   assert.notEqual(validateRewards({ salary: -1, topup: 10, transferPct: 0.3 }), '');
   assert.notEqual(validateRewards({ salary: NaN, topup: 10, transferPct: 0.3 }), '');
   assert.notEqual(validateRewards({ salary: 5, topup: 10, transferPct: 11 }), '');
-  assert.equal(validateSettings({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { monthlyLeads: 8, quarterlyConversions: 0 } }), '');
-  assert.notEqual(validateSettings({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { monthlyLeads: 2.5, quarterlyConversions: 0 } }), '');
+  assert.equal(validateSettings({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { weeklyMeetings: 4, monthlyLeads: 8, quarterlyConversions: 0 } }), '');
+  assert.notEqual(validateSettings({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { weeklyMeetings: 4, monthlyLeads: 2.5, quarterlyConversions: 0 } }), '');
 });
 
 // ---------- שלב 7: סבב, יומן, מסלול ----------
@@ -657,4 +657,44 @@ test('§12.5: ערך זדוני במילון נשאר טקסט — i18n.js לא 
   const src = (await import('node:fs')).readFileSync(new URL('./i18n.js', import.meta.url), 'utf8');
   // הערך נכנס רק דרך nodeValue / setAttribute / textContent
   assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+});
+
+// ---------- שלב 8: סיעוד, יעד פגישות, יומן ----------
+import { firstAccountError, meetingTargetFor, AUDIT_ACTIONS } from './core.js';
+
+test('firstAccountError: רק סיעוד, רק פעם אחת, לא בעתיד', () => {
+  const care = { domain: 'care', stage: 4 };
+  assert.equal(firstAccountError(care, '2026-12-29', '2026-12-29'), '');
+  assert.equal(firstAccountError(care, '2026-12-01', '2026-12-29'), '');
+  assert.notEqual(firstAccountError(care, '2026-12-30', '2026-12-29'), '');        // עתיד
+  assert.notEqual(firstAccountError(care, '29/12/2026', '2026-12-29'), '');        // פורמט
+  assert.notEqual(firstAccountError({ ...care, domain: 'building' }, '2026-12-29', '2026-12-29'), '');
+  assert.notEqual(firstAccountError({ ...care, firstAccountAt: '2026-11-01' }, '2026-12-29', '2026-12-29'), '');
+  assert.notEqual(firstAccountError({ ...care, stage: 7 }, '2026-12-29', '2026-12-29'), '');
+});
+
+test('יעד פגישות לכל מחלקה: ברירת מחדל 4, ערך מוגדר גובר, 1–50', () => {
+  assert.equal(meetingTargetFor(null), 4);
+  assert.equal(meetingTargetFor({ targets: { monthlyLeads: 3 } }), 4);
+  assert.equal(meetingTargetFor({ targets: { weeklyMeetings: 6 } }), 6);
+  const s = (w) => ({ rewardCaps: { salary: 5, topup: 10, transferPct: 0.4 }, targets: { weeklyMeetings: w, monthlyLeads: 0, quarterlyConversions: 0 } });
+  assert.equal(validateSettings(s(6)), '');
+  assert.notEqual(validateSettings(s(0)), '');
+  assert.notEqual(validateSettings(s(51)), '');
+  assert.notEqual(validateSettings(s(4.5)), '');
+});
+
+test('הרשאת יומן שינויים: מנהל מחלקה והנהלה כן, איש שטח ורכז לא', () => {
+  assert.equal(permsForProfile('manager').viewAudit, true);
+  assert.equal(permsForProfile('exec').viewAudit, true);
+  assert.equal(permsForProfile('field').viewAudit, false);
+  assert.equal(permsForProfile('coordinator').viewAudit, false);
+});
+
+test('כל פעולה שנכתבת ליומן יש לה תווית', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const dir = new URL('./', import.meta.url);
+  const src = readdirSync(dir).filter((f) => f.endsWith('.js') && !f.includes('test')).map((f) => readFileSync(new URL(f, dir), 'utf8')).join('\n');
+  const used = new Set([...src.matchAll(/'((?:company|meeting|event|reward|settings|duty|user)\.[a-zA-Z]+)'/g)].map((m) => m[1]));
+  for (const a of used) assert.ok(AUDIT_ACTIONS[a], `חסרה תווית: ${a}`);
 });

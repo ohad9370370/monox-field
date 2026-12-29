@@ -40,11 +40,16 @@ service cloud.firestore {
     }
 
     // יומן שינויים: נכתב רק בשם הכותב עצמו ובזמן השרת, ואי אפשר לערוך או למחוק
+    // קריאה (שאלה פתוחה 7, הוכרעה 2026-12-29): מנהל משתמשים — הכול; viewAudit — רק רשומות
+    // של מחלקה שהוא בה. רשומה בלי מחלקה (משתמשים, מאגר משותף) — רק מנהל משתמשים.
+    // רשומה שמסומנת במחלקה נכתבת רק בידי מי שבמחלקה הזו, כדי שלא יזייפו יומן של מחלקה אחרת.
     match /auditLog/{id} {
-      allow read: if isAdmin();
+      allow read: if isAdmin()
+        || (isMember() && hasPerm('viewAudit') && resource.data.domain in me().domains);
       allow create: if signedIn()
         && request.resource.data.by == request.auth.uid
-        && request.resource.data.at == request.time;
+        && request.resource.data.at == request.time
+        && (!('domain' in request.resource.data) || (isMember() && request.resource.data.domain in me().domains));
       allow update, delete: if false;
     }
 
@@ -72,7 +77,8 @@ service cloud.firestore {
       return d.keys().hasOnly(['name', 'domain', 'sector', 'stage', 'agentUid', 'agentName',
           'companyNumber', 'address', 'phone', 'emails', 'contacts', 'notes',
           'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deletedAt', 'deletedBy', 'legacy',
-          'health', 'nextAction', 'lastContact', 'convertedAt', 'firstEvent', 'rewards', 'rewardRequest'])
+          'health', 'nextAction', 'lastContact', 'convertedAt', 'firstEvent', 'firstAccountAt', 'rewards', 'rewardRequest'])
+        && (d.get('firstAccountAt', null) == null || d.firstAccountAt is string)
         && (d.get('rewards', null) == null || validRewards(d.rewards))
         && (d.get('rewardRequest', null) == null || (d.rewardRequest is map
             && d.rewardRequest.keys().hasOnly(['proposed', 'by', 'byName', 'at']) && validRewards(d.rewardRequest.proposed)))
@@ -109,6 +115,18 @@ service cloud.firestore {
         && !exists(path) && existsAfter(path)
         && getAfter(path).data.companyId == id
         && request.resource.data.convertedAt == getAfter(path).data.date;
+    }
+
+    // סיעוד (שאלה פתוחה 1, הוכרעה 2026-12-29): אין החתמה קבוצתית. החשבון הראשון שנפתח
+    // מעלה לשלב 7 — פעם אחת, בתאריך שכבר עבר (יום מרווח לאזור הזמן), ו-convertedAt הוא אותו תאריך.
+    function careConverting() {
+      let d = request.resource.data;
+      let p = d.get('firstAccountAt', '').split('-');
+      return d.domain == 'care' && resource.data.stage != 7
+        && resource.data.get('firstAccountAt', null) == null
+        && d.get('firstAccountAt', '').matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && timestamp.date(int(p[0]), int(p[1]), int(p[2])) < request.time + duration.value(1, 'd')
+        && d.stage == 7 && d.convertedAt == d.firstAccountAt;
     }
 
     // ---------- תנאי תגמול (האפיון §8.3) ----------
@@ -181,8 +199,10 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && (!changedKeys().hasAny(['deletedAt', 'deletedBy']) || hasPerm('editAllCompanies'))
         && (!changedKeys().hasAny(['agentUid']) || okAgentChange())
-        && (okStage(resource.data.stage, request.resource.data.stage) || converting(id))
-        && (!changedKeys().hasAny(['convertedAt', 'firstEvent']) || converting(id))
+        && (okStage(resource.data.stage, request.resource.data.stage) || converting(id) || careConverting())
+        && (!changedKeys().hasAny(['convertedAt', 'firstEvent']) || converting(id)
+            || (careConverting() && !changedKeys().hasAny(['firstEvent'])))
+        && (!changedKeys().hasAny(['firstAccountAt']) || careConverting())
         && (!changedKeys().hasAny(['rewards', 'rewardRequest']) || rewardsOk())
         && (hasPerm('editAllCompanies') || resource.data.agentUid == request.auth.uid
             || changedKeys().hasOnly(['agentUid', 'agentName', 'updatedAt', 'updatedBy'])
@@ -360,7 +380,9 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['rewardCaps', 'targets', 'updatedAt', 'updatedBy'])
         && validRewards(request.resource.data.rewardCaps)
         && request.resource.data.targets is map
-        && request.resource.data.targets.keys().hasOnly(['monthlyLeads', 'quarterlyConversions'])
+        && request.resource.data.targets.keys().hasOnly(['weeklyMeetings', 'monthlyLeads', 'quarterlyConversions'])
+        && request.resource.data.targets.get('weeklyMeetings', 4) is int
+        && request.resource.data.targets.get('weeklyMeetings', 4) >= 1 && request.resource.data.targets.get('weeklyMeetings', 4) <= 50
         && request.resource.data.targets.monthlyLeads is int && request.resource.data.targets.monthlyLeads >= 0
         && request.resource.data.targets.quarterlyConversions is int && request.resource.data.targets.quarterlyConversions >= 0
         && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;

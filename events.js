@@ -68,7 +68,7 @@ export function eventCardHtml(ev, { me, signers, translators, today }) {
 function audit(batch, me, action, ev, changes) {
   batch.set(doc(collection(db, 'auditLog')), {
     at: serverTimestamp(), by: me.uid, byName: me.name || '',
-    action, target: ev.id, targetName: ev.companyName, changes,
+    action, target: ev.id, targetName: ev.companyName, changes, domain: ev.domain,
   });
 }
 
@@ -175,7 +175,7 @@ async function saveEvent(form, e, isNew, c, { me, translators, today, override }
     changes = Object.fromEntries(Object.keys(f).filter((k) => JSON.stringify(f[k]) !== JSON.stringify(e[k]))
       .map((k) => [k, { from: e[k] ?? null, to: f[k] }]));
   }
-  audit(batch, me, isNew ? 'event.create' : 'event.update', { id: ref.id, companyName: c.name }, changes);
+  audit(batch, me, isNew ? 'event.create' : 'event.update', { id: ref.id, companyName: c.name, domain: c.domain }, changes);
   let queued;
   try {
     queued = await commit(batch);

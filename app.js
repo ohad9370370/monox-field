@@ -5,6 +5,7 @@ import { auth, db, wipeAndSignOut } from './firebase.js';
 import { renderUsers } from './users.js';
 import { showCompanies, hideCompanies, stopCompanies } from './companies.js';
 import { downloadBackup } from './backup.js';
+import { renderAudit } from './audit.js';
 import { startI18n, langPickerHtml, bindLangPicker } from './i18n.js';
 
 startI18n();
@@ -105,6 +106,7 @@ function renderHome(user) {
         ${can('viewPerformance', user) ? '<button type="button" class="secondary" id="performance">ביצועים</button>' : ''}
         ${can('manageResources', user) ? '<button type="button" class="secondary" id="resources">מחתימים ומתורגמנים</button>' : ''}
         ${can('manageUsers', user) ? '<button type="button" class="secondary" id="users">ניהול משתמשים</button><button type="button" class="secondary" id="backup">גיבוי</button>' : ''}
+        ${can('viewAudit', user) || can('manageUsers', user) ? '<button type="button" class="secondary" id="audit">יומן שינויים</button>' : ''}
         ${logoutButton()}
       </div>
     </header>
@@ -123,6 +125,10 @@ function renderHome(user) {
   document.getElementById('users')?.addEventListener('click', () => {
     hideCompanies();
     renderUsers(view, user, () => showCompanies(view, user));
+  });
+  document.getElementById('audit')?.addEventListener('click', () => {
+    hideCompanies();
+    renderAudit(view, user);
   });
   document.getElementById('backup')?.addEventListener('click', async (e) => {
     e.target.disabled = true;

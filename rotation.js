@@ -52,7 +52,7 @@ export function setDuty(me, { uid, name, date }, duty) {
   });
   batch.set(doc(collection(db, 'auditLog')), {
     at: serverTimestamp(), by: me.uid, byName: me.name || '', action: 'duty.set', target: uid, targetName: name,
-    changes: { date, duty: DUTY[duty] },
+    changes: { date, duty: DUTY[duty] }, domain: 'building',
   });
   return commit(batch);
 }

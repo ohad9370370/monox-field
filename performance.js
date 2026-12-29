@@ -2,7 +2,7 @@
 // ויעדים ותקרות תגמול לכל מחלקה (approveRewards).
 import { doc, writeBatch, collection, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  esc, DOMAINS, SIGNING, WEEKLY_MEETING_TARGET, REWARD_PARTS, periodRange, agentReport, capsFor, validateSettings,
+  esc, DOMAINS, SIGNING, meetingTargetFor, REWARD_PARTS, periodRange, agentReport, capsFor, validateSettings,
   workDaysIn, fieldDaysIn,
 } from './core.js';
 import { db, commit } from './firebase.js';
@@ -14,11 +14,12 @@ export function performanceHtml({ mode, today, agents, data, settings, pending, 
   const range = periodRange(mode, today);
   // ימי שטח בפועל: ימי עבודה עד היום, פחות ימי נתב"ג שהיו בהם נחיתות (רק כשיש סבב)
   const workDays = plan ? workDaysIn(range, today) : null;
-  // היעד לפגישות: 4 בשבוע; בחודש וברבעון — לפי מספר השבועות בתקופה
+  // היעד לפגישות: יעד שבועי של המחלקה; בחודש וברבעון — לפי מספר השבועות בתקופה
   const weeks = mode === 'week' ? 1 : mode === 'month' ? 4 : 13;
-  const meetTarget = WEEKLY_MEETING_TARGET * weeks;
+
   // יעדי לידים והמרות מוגדרים לכל מחלקה; לאיש שטח — לפי המחלקה של התאגידים שלו
-  const targetsOf = (uid) => settings[data.companies.find((c) => c.agentUid === uid)?.domain]?.targets || {};
+  const settingsOf = (uid) => settings[data.companies.find((c) => c.agentUid === uid)?.domain];
+  const targetsOf = (uid) => settingsOf(uid)?.targets || {};
   const stat = (label, v, cls = '') => `<div class="stat"><span class="muted">${esc(label)}</span><strong class="${cls}">${v}</strong></div>`;
   const signing = domains.some((d) => SIGNING[d]);
   return `
@@ -33,6 +34,7 @@ export function performanceHtml({ mode, today, agents, data, settings, pending, 
     <p class="muted" role="status"><span dir="ltr">${esc(range.start)} — ${esc(range.end)}</span></p>
     ${agents.length ? agents.map((a) => {
       const r = agentReport(a.uid, range, data);
+      const meetTarget = meetingTargetFor(settingsOf(a.uid)) * weeks;
       const met = r.led >= meetTarget;
       const t = targetsOf(a.uid);
       const leadsTarget = mode === 'month' ? t.monthlyLeads || 0 : 0;
@@ -71,6 +73,7 @@ export function drawSettingsForm(root, me, settings, done) {
         return `<fieldset data-domain="${esc(d)}"><legend>${esc(DOMAINS[d].label)}</legend>
           ${REWARD_PARTS.map((p) => `<label>תקרת ${esc(p.label)} <span class="muted">(${esc(p.unit)})</span>
             <input name="${p.key}" type="number" inputmode="decimal" min="0" step="${p.step}" value="${esc(caps[p.key])}"></label>`).join('')}
+          <label>יעד פגישות בשבוע, לאיש שטח <input name="weeklyMeetings" type="number" inputmode="numeric" min="1" value="${esc(meetingTargetFor(settings[d]))}"></label>
           <label>יעד לידים חדשים בחודש, לאיש שטח <input name="monthlyLeads" type="number" inputmode="numeric" min="0" value="${esc(t.monthlyLeads || 0)}"></label>
           <label>יעד המרות ברבעון, לאיש שטח <input name="quarterlyConversions" type="number" inputmode="numeric" min="0" value="${esc(t.quarterlyConversions || 0)}"></label>
         </fieldset>`;
@@ -93,21 +96,22 @@ export function drawSettingsForm(root, me, settings, done) {
       const d = fs.dataset.domain;
       const s = {
         rewardCaps: Object.fromEntries(REWARD_PARTS.map((p) => [p.key, num(fs, p.key)])),
-        targets: { monthlyLeads: num(fs, 'monthlyLeads'), quarterlyConversions: num(fs, 'quarterlyConversions') },
+        targets: { weeklyMeetings: num(fs, 'weeklyMeetings'), monthlyLeads: num(fs, 'monthlyLeads'), quarterlyConversions: num(fs, 'quarterlyConversions') },
       };
       const err = validateSettings(s);
       if (err) { msg.textContent = `${DOMAINS[d].label}: ${err}`; return; }
       const was = capsFor(settings[d]);
       const wasT = settings[d]?.targets || {};
       if (REWARD_PARTS.every((p) => s.rewardCaps[p.key] === was[p.key])
+        && s.targets.weeklyMeetings === meetingTargetFor(settings[d])
         && s.targets.monthlyLeads === (wasT.monthlyLeads || 0) && s.targets.quarterlyConversions === (wasT.quarterlyConversions || 0)) continue;
       batch.set(doc(db, 'settings', d), { ...s, updatedAt: serverTimestamp(), updatedBy: me.uid });
       changes[d] = { from: settings[d] ? { rewardCaps: settings[d].rewardCaps, targets: settings[d].targets } : null, to: s };
+      batch.set(doc(collection(db, 'auditLog')), {
+        at: serverTimestamp(), by: me.uid, byName: me.name || '', action: 'settings.update', target: d, targetName: 'יעדים ותקרות', changes: changes[d], domain: d,
+      });
     }
     if (!Object.keys(changes).length) { done(false); return; }
-    batch.set(doc(collection(db, 'auditLog')), {
-      at: serverTimestamp(), by: me.uid, byName: me.name || '', action: 'settings.update', target: Object.keys(changes).join(','), targetName: 'יעדים ותקרות', changes,
-    });
     const button = form.querySelector('button[type=submit]');
     button.disabled = true;
     let queued;

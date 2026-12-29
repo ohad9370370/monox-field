@@ -38,6 +38,7 @@ export const PERMISSIONS = [
   { group: 'תגמולים', key: 'approveRewards', label: 'אישור תגמולים' },
   { group: 'צוות', key: 'setAnyDuty',  label: 'שיבוץ אחרים לסבב' },
   { group: 'צוות', key: 'manageUsers', label: 'ניהול משתמשים והרשאות' },
+  { group: 'צוות', key: 'viewAudit',   label: 'יומן שינויים של המחלקה' },
 ];
 
 // ---------- ארבעה פרופילים (האפיון §3.2) ----------
@@ -57,7 +58,7 @@ export function defaultPermsFor(role) {
     createLandings: false, overrideStaffing: false, closeLandings: true, manageResources: false,
     claimCompanies: true, editAllCompanies: false,
     editRewards: true, approveRewards: false,
-    setAnyDuty: false, manageUsers: false,
+    setAnyDuty: false, manageUsers: false, viewAudit: false,
   };
   const management = {
     viewSchedule: false, viewCalendar: true, viewRotation: true,
@@ -65,7 +66,7 @@ export function defaultPermsFor(role) {
     createLandings: true, overrideStaffing: true, closeLandings: true, manageResources: true,
     claimCompanies: false, editAllCompanies: true,
     editRewards: false, approveRewards: false,
-    setAnyDuty: false, manageUsers: false,
+    setAnyDuty: false, manageUsers: false, viewAudit: false,
   };
   return { ...(role === 'field' ? field : management) };
 }
@@ -76,7 +77,7 @@ export function permsForProfile(profile) {
   if (key === 'field') return p;
   Object.assign(p, { createLandings: true, overrideStaffing: true, viewCoverage: true, manageResources: true });
   if (key === 'coordinator') return p;
-  Object.assign(p, { viewPerformance: true, setAnyDuty: true, viewSchedule: true, viewOverview: true, editRewards: true, approveRewards: true });
+  Object.assign(p, { viewPerformance: true, setAnyDuty: true, viewSchedule: true, viewOverview: true, editRewards: true, approveRewards: true, viewAudit: true });
   if (key === 'manager') return p;
   p.manageUsers = true;
   return p;
@@ -377,7 +378,8 @@ export function authErrorText(code) {
 }
 
 // ---------- היום שלי (האפיון §9.1) ----------
-export const WEEKLY_MEETING_TARGET = 4; // רצפה, לא תקרה. זהה בכל המחלקות היום
+export const WEEKLY_MEETING_TARGET = 4; // רצפה, לא תקרה. ברירת המחדל; כל מחלקה קובעת לעצמה ב-settings
+export const meetingTargetFor = (settings) => settings?.targets?.weeklyMeetings ?? WEEKLY_MEETING_TARGET;
 
 // שבוע עבודה ישראלי: ראשון עד שבת. חישוב ב-UTC בצהריים — בלי הפתעות שעון קיץ
 export function weekRange(today) {
@@ -649,8 +651,34 @@ export function validateSettings(s) {
   if (err) return err;
   const t = s.targets;
   if (![t.monthlyLeads, t.quarterlyConversions].every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)) return 'יעד: מספר שלם (0 = אין יעד)';
+  if (!Number.isInteger(t.weeklyMeetings) || t.weeklyMeetings < 1 || t.weeklyMeetings > 50) return 'יעד פגישות בשבוע: מספר שלם בין 1 ל-50';
   return '';
 }
+
+// ---------- סיעוד: חשבון ראשון (שאלה פתוחה 1, הוכרעה 2026-12-29) ----------
+// בסיעוד אין החתמה קבוצתית. התאגיד עובר אלינו כשנפתח החשבון הראשון של עובד ממנו —
+// זה האירוע שמעלה לשלב 7, כמו נחיתה בבנייה. נאכף גם בחוקים (careConverting).
+export function firstAccountError(c, date, today) {
+  if (c.domain !== 'care') return 'חשבון ראשון רק בסיעוד';
+  if (c.firstAccountAt || c.stage === 7) return 'התאגיד כבר פעיל';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return 'תאריך לא תקין';
+  if (date > today) return 'אי אפשר לסמן חשבון שעוד לא נפתח';
+  return '';
+}
+
+// ---------- יומן שינויים (שאלה פתוחה 7, הוכרעה 2026-12-29) ----------
+// מנהל מחלקה רואה את רשומות המחלקה שלו; רשומה בלי מחלקה (משתמשים, מאגר משותף) —
+// רק מנהל משתמשים. האכיפה בחוקים; זה רק התווית.
+export const AUDIT_ACTIONS = {
+  'company.create': 'תאגיד חדש', 'company.update': 'עריכת תאגיד', 'company.delete': 'מחיקת תאגיד',
+  'company.claim': 'לקיחת בעלות', 'company.release': 'שחרור בעלות', 'company.import': 'ייבוא מהדמו',
+  'company.firstAccount': 'חשבון ראשון', 'meeting.create': 'תיעוד פגישה',
+  'event.create': 'פתיחת אירוע', 'event.update': 'עריכת אירוע', 'event.cancel': 'ביטול אירוע', 'event.close': 'דיווח סיום',
+  'reward.apply': 'תנאי תגמול', 'reward.request': 'בקשת תגמול', 'reward.approve': 'אישור תגמול',
+  'reward.reject': 'דחיית תגמול', 'reward.withdraw': 'ביטול בקשת תגמול', 'settings.update': 'יעדים ותקרות',
+  'duty.set': 'שיבוץ בסבב', 'user.create': 'משתמש חדש', 'user.update': 'עריכת משתמש', 'user.remove': 'הסרת גישה',
+  'signers.create': 'מחתים חדש', 'signers.update': 'עריכת מחתים', 'translators.create': 'מתורגמן חדש', 'translators.update': 'עריכת מתורגמן',
+};
 
 // ---------- סבב: נתב"ג או שטח (האפיון §8.4, §9.3) ----------
 export const DUTY = { field: 'יום שטח', airport: 'מנהל נחיתה' };

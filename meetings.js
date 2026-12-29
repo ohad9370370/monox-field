@@ -118,7 +118,7 @@ async function save(form, c, me, today, done) {
   }
   batch.set(doc(collection(db, 'auditLog')), {
     at: serverTimestamp(), by: me.uid, byName: me.name || '',
-    action: 'meeting.create', target: c.id, targetName: c.name, changes,
+    action: 'meeting.create', target: c.id, targetName: c.name, changes, domain: c.domain,
   });
   let queued;
   try {
