@@ -2,7 +2,7 @@
 // הקונפיג אינו סוד: הוא נשלח לכל דפדפן. גבול האבטחה הוא firestore.rules.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  initializeFirestore, persistentLocalCache, persistentSingleTabManager,
   terminate, clearIndexedDbPersistence, waitForPendingWrites,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { getAuth, createUserWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
@@ -17,9 +17,12 @@ const firebaseConfig = {
 };
 
 export const app = initializeApp(firebaseConfig);
-// מטמון מקומי: האפליקציה נפתחת ועובדת גם בלי קליטה (אתר, נתב"ג), ושמירות ממתינות בתור
+// מטמון מקומי: האפליקציה נפתחת ועובדת גם בלי קליטה (אתר, נתב"ג), ושמירות ממתינות בתור.
+// לשונית אחת מחזיקה את המטמון. במטמון משותף לכמה לשוניות, לשונית ישנה שהאייפון הקפיא ברקע
+// תקעה את החדשה על "טוען…" (כל לחיצה על הקישור בוואטסאפ פותחת לשונית). לשונית נוספת עובדת
+// עם הרשת בלבד — ה-SDK עובר לבד לזיכרון כשהמטמון תפוס.
 export const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+  localCache: persistentLocalCache({ tabManager: persistentSingleTabManager() }),
 });
 export const auth = getAuth(app);
 auth.languageCode = 'he'; // מייל איפוס הסיסמה בעברית
