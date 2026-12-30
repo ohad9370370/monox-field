@@ -460,6 +460,7 @@ export const DICT = {
   'הקובץ ירד, אבל רישום הגיבוי נכשל ({0}). התזכורת לא תתאפס.': { en: 'The file downloaded, but recording the backup failed ({0}). The reminder will not reset.', th: 'ดาวน์โหลดไฟล์แล้ว แต่บันทึกการสำรองข้อมูลไม่สำเร็จ ({0}) การแจ้งเตือนจะไม่ถูกรีเซ็ต' },
   'משהו השתבש במסך. מה שכבר נשמר לא אבד.': { en: 'Something went wrong on the screen. What was already saved is not lost.', th: 'เกิดข้อผิดพลาดบนหน้าจอ ข้อมูลที่บันทึกแล้วไม่สูญหาย' },
   'רענון': { en: 'Refresh', th: 'รีเฟรช' },
+  'הטעינה לוקחת יותר מהרגיל. בדקו את הקליטה. אם האפליקציה פתוחה בלשונית נוספת — סגרו אותה ורעננו.': { en: 'Loading is taking longer than usual. Check your signal. If the app is open in another tab, close it and refresh.', th: 'การโหลดใช้เวลานานกว่าปกติ ตรวจสอบสัญญาณ หากแอปเปิดอยู่ในแท็บอื่น ให้ปิดแท็บนั้นแล้วรีเฟรช' },
   'בגיבוי אין את המחלקות שאינך משויך אליהן: {0}.': { en: 'The backup does not include departments you are not assigned to: {0}.', th: 'ข้อมูลสำรองไม่รวมแผนกที่คุณไม่ได้สังกัด: {0}' },
   'שימו לב: הנחיתה הזו העבירה את התאגיד לשלב פעיל, והוא יישאר פעיל. אם זו טעות — עדכנו את השלב בכרטיס.': { en: 'Note: this landing moved the company to Active, and it will stay Active. If that was a mistake, update the stage on the company card.', th: 'หมายเหตุ: การมาถึงนี้ทำให้บริษัทเปลี่ยนเป็นสถานะใช้งาน และจะยังคงสถานะนี้ หากผิดพลาด ให้แก้ไขขั้นตอนในบัตรบริษัท' },
 

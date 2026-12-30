@@ -13,7 +13,7 @@ window.__monoxBooted = true;
 startI18n();
 
 // §16: שגיאה שלא נתפסה — הודעה עם רענון, בלי למחוק את מה שעל המסך (אולי טופס באמצע)
-addEventListener('error', () => {
+function showCrash(why) {
   if (document.getElementById('crash')) return;
   const p = document.createElement('p');
   p.id = 'crash'; p.className = 'offline'; p.setAttribute('role', 'alert');
@@ -21,9 +21,14 @@ addEventListener('error', () => {
   const b = document.createElement('button');
   b.type = 'button'; b.textContent = 'רענון';
   b.addEventListener('click', () => location.reload());
-  p.append(b);
+  const d = document.createElement('small');
+  d.dataset.i18n = 'off'; d.dir = 'ltr';
+  d.textContent = String(why || '').slice(0, 160); // textContent — לא HTML
+  p.append(b, d);
   document.body.prepend(p);
-});
+}
+addEventListener('error', (e) => showCrash(e.message));
+addEventListener('unhandledrejection', (e) => showCrash(e.reason?.code || e.reason?.message || e.reason));
 
 const root = document.getElementById('app');
 const LOGO = `<span class="logo" aria-hidden="true">${icon('building')}</span>`;
@@ -31,7 +36,7 @@ const BRAND = `<div class="brand">${LOGO}<div><span>מונוקס</span><strong i
 const TITLE = `<div class="hero">${LOGO}<h1>מונוקס — ניהול שטח</h1><p>כניסה לצוות השטח</p></div>`;
 
 // התקנה למסך הבית ופתיחה בלי קליטה. רק קוד במטמון הזה — הנתונים במטמון של Firestore
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn); // בלי עבודה לא מקוונת — האפליקציה עדיין עובדת
 
 function syncOnline() {
   const el = document.getElementById('offline');
@@ -44,12 +49,20 @@ onAuthStateChanged(auth, async (fbUser) => {
   stopCompanies();
   if (!fbUser) return renderLogin();
   root.innerHTML = `${TITLE}<p class="muted" role="status">טוען…</p>`;
+  const slow = setTimeout(() => {
+    root.innerHTML = `${TITLE}<p role="status">הטעינה לוקחת יותר מהרגיל. בדקו את הקליטה. אם האפליקציה פתוחה בלשונית נוספת — סגרו אותה ורעננו.</p>
+      <div class="bar"><button type="button" id="reload">רענון</button></div>${logoutButton()}`;
+    document.getElementById('reload').addEventListener('click', () => location.reload());
+    bindLogout();
+  }, 12000);
   let snap;
   try {
     snap = await getDoc(doc(db, 'users', fbUser.uid));
   } catch (e) {
     // כישלון קריאה חייב להיראות שונה מ"אין משתמש" (האפיון §11.2)
     return renderMessage('אין חיבור לשרת. בדקו את האינטרנט ורעננו את הדף.');
+  } finally {
+    clearTimeout(slow);
   }
   if (!snap.exists()) {
     return renderMessage(`אין לך עדיין הרשאה למערכת. העבירו למנהל את המזהה הזה: <code dir="ltr">${esc(fbUser.uid)}</code>`);
