@@ -698,7 +698,7 @@ export const AUDIT_ACTIONS = {
   'company.firstAccount': 'חשבון ראשון', 'meeting.create': 'תיעוד פגישה',
   'event.create': 'פתיחת אירוע', 'event.update': 'עריכת אירוע', 'event.cancel': 'ביטול אירוע', 'event.close': 'דיווח סיום', 'event.fix': 'תיקון דיווח',
   'reward.apply': 'תנאי תגמול', 'reward.request': 'בקשת תגמול', 'reward.approve': 'אישור תגמול',
-  'reward.reject': 'דחיית תגמול', 'reward.withdraw': 'ביטול בקשת תגמול', 'settings.update': 'יעדים ותקרות',
+  'reward.reject': 'דחיית תגמול', 'reward.withdraw': 'ביטול בקשת תגמול', 'reward.reset': 'איפוס תגמול', 'settings.update': 'יעדים ותקרות',
   'duty.set': 'שיבוץ בסבב', 'backup.export': 'גיבוי', 'user.create': 'משתמש חדש', 'user.update': 'עריכת משתמש', 'user.remove': 'הסרת גישה',
   'signers.create': 'מחתים חדש', 'signers.update': 'עריכת מחתים', 'translators.create': 'מתורגמן חדש', 'translators.update': 'עריכת מתורגמן',
 };

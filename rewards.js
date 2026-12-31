@@ -45,6 +45,7 @@ export function drawRewardForm(root, c, me, caps, done) {
       <div class="bar">
         <button type="submit">שמירה</button>
         <button type="button" class="secondary" id="rwCancel">ביטול</button>
+        ${can('approveRewards', me) && (c.rewards || c.rewardRequest) ? '<button type="button" class="danger" id="rwReset">איפוס תגמול</button>' : ''}
       </div>
     </form>`;
   const form = document.getElementById('rewardForm');
@@ -58,6 +59,21 @@ export function drawRewardForm(root, c, me, caps, done) {
   hint();
   form.addEventListener('input', hint);
   document.getElementById('rwCancel').addEventListener('click', () => done(false));
+  // איפוס (approveRewards בלבד, וכך גם בחוקים): כאילו לא נקבע תגמול מעולם — התנאים והבקשה נמחקים
+  document.getElementById('rwReset')?.addEventListener('click', async () => {
+    if (!confirm(`לאפס את תנאי התגמול של ${c.name}? כל מה שנקבע יימחק, וגם בקשה שממתינה לאישור.`)) return;
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'companies', c.id), { rewards: deleteField(), rewardRequest: deleteField(), updatedAt: serverTimestamp(), updatedBy: me.uid });
+    audit(batch, me, 'reward.reset', c, { rewards: { from: c.rewards || null, to: null }, ...(c.rewardRequest ? { request: { from: c.rewardRequest.proposed, to: null } } : {}) });
+    let queued;
+    try {
+      queued = await commit(batch);
+    } catch (x) {
+      document.getElementById('msg').textContent = x.code === 'permission-denied' ? 'אין הרשאה לשנות את התנאים האלה' : 'השמירה נכשלה. נסו שוב';
+      return;
+    }
+    done(true, queued, 'reset');
+  });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = document.getElementById('msg');

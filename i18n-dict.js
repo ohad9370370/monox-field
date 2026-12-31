@@ -413,6 +413,8 @@ export const DICT = {
   'לאשר את התנאים המבוקשים?': { en: 'Approve the requested terms?', th: 'อนุมัติเงื่อนไขที่ขอหรือไม่?' },
   'לדחות את הבקשה? התנאים הקיימים יישארו.': { en: 'Reject the request? The current terms will stay.', th: 'ปฏิเสธคำขอ? เงื่อนไขปัจจุบันจะยังคงอยู่' },
   'לבטל את הבקשה?': { en: 'Withdraw the request?', th: 'ถอนคำขอหรือไม่?' },
+  'איפוס תגמול': { en: 'Reset reward', th: 'รีเซ็ตค่าตอบแทน' },
+  'לאפס את תנאי התגמול של {0}? כל מה שנקבע יימחק, וגם בקשה שממתינה לאישור.': { en: 'Reset the reward terms of {0}? Everything set will be deleted, including a request awaiting approval.', th: 'รีเซ็ตเงื่อนไขค่าตอบแทนของ {0} หรือไม่? ทุกอย่างที่ตั้งไว้จะถูกลบ รวมถึงคำขอที่รออนุมัติ' },
 
   // ---------- סבב ----------
   'יום שטח': { en: 'Field day', th: 'วันภาคสนาม' },
