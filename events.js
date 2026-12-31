@@ -4,7 +4,7 @@
 import { collection, doc, writeBatch, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   esc, can, SIGNING, signersNeededFor, landingGaps, translatorMatch, validateEvent, validateClose,
-  todayIso, stageLabel, diffFields,
+  todayIso, stageLabel, diffFields, canFixReport, isoDay,
 } from './core.js';
 import { db, commit } from './firebase.js';
 import { dayHtml } from './i18n.js';
@@ -57,10 +57,12 @@ export function eventCardHtml(ev, { me, signers, translators, today }) {
         ${row('הגיעו', esc(ev.arrived))}
         ${row('הוחתמו', esc(ev.signedTotal))}
         ${(ev.signerResults || []).length ? `<ul class="contacts">${ev.signerResults.map((r) => `<li>${esc(nameOf(signers, r.signerId))}: ${esc(r.signed)}</li>`).join('')}</ul>` : ''}
-        ${ev.landingNotes ? `<p class="notes">${esc(ev.landingNotes)}</p>` : ''}` : ''}
+        ${ev.landingNotes ? `<p class="notes">${esc(ev.landingNotes)}</p>` : ''}
+        ${row('תוקן', ev.correctedAt ? dayHtml(isoDay(ev.correctedAt)) : '')}` : ''}
       <p id="msg" role="alert"></p>
       <div class="bar">
         ${open && can('closeLandings', me) && ev.date <= today ? '<button type="button" data-act="closeEvent">דיווח סיום</button>' : ''}
+        ${canFixReport(ev, me) ? '<button type="button" class="secondary" data-act="closeEvent">תיקון הדיווח</button>' : ''}
         ${open && can('createLandings', me) ? `<button type="button" class="secondary" data-act="editEvent">עריכה</button><button type="button" class="danger" data-act="cancelEvent">ביטול ה${esc(label(ev.domain))}</button>` : ''}
       </div>
     </article>`;
@@ -199,19 +201,22 @@ export async function cancelEvent(ev, me) {
 
 // ---------- סגירה בדיווח ----------
 
+// נחיתה שכבר דווחה — אותו טופס, ממולא, כתיקון (correctedBy/At; closedBy/At נשארים)
 export function drawCloseForm(root, ev, { me, signers }, done) {
-  const assigned = ev.signers || [];
+  const fix = ev.status === 'completed';
+  const was = Object.fromEntries((ev.signerResults || []).map((r) => [r.signerId, r.signed]));
+  const assigned = fix && ev.signerResults?.length ? ev.signerResults.map((r) => r.signerId) : (ev.signers || []);
   root.innerHTML = `
     <form id="closeForm" class="card" novalidate>
-      <h1>דיווח סיום</h1>
+      <h1>${fix ? 'תיקון הדיווח' : 'דיווח סיום'}</h1>
       <p class="muted">${esc(ev.companyName)} · ${dayHtml(ev.date)} · צפויים ${esc(ev.workerCount || '?')}</p>
-      <label>כמה עובדים הגיעו <input name="arrived" type="number" inputmode="numeric" min="0" max="1000" value="${esc(ev.workerCount || '')}" required></label>
+      <label>כמה עובדים הגיעו <input name="arrived" type="number" inputmode="numeric" min="0" max="1000" value="${esc(fix ? ev.arrived : ev.workerCount || '')}" required></label>
       <fieldset><legend>כמה החתים כל מחתים</legend>
-        ${assigned.length ? assigned.map((id) => `<label>${esc(nameOf(signers, id))} <input name="signed" data-id="${esc(id)}" type="number" inputmode="numeric" min="0" max="1000" value="0"></label>`).join('')
-          : '<label>סך הכל הוחתמו <input name="signed" data-id="" type="number" inputmode="numeric" min="0" max="1000" value="0"></label>'}
+        ${assigned.length ? assigned.map((id) => `<label>${esc(nameOf(signers, id))} <input name="signed" data-id="${esc(id)}" type="number" inputmode="numeric" min="0" max="1000" value="${esc(was[id] ?? 0)}"></label>`).join('')
+          : '<label>סך הכל הוחתמו <input name="signed" data-id="" type="number" inputmode="numeric" min="0" max="1000" value="${esc(fix ? ev.signedTotal : 0)}"></label>'}
       </fieldset>
       <p class="muted" id="total" role="status"></p>
-      <label>הערות <textarea name="landingNotes" rows="3" maxlength="2000"></textarea></label>
+      <label>הערות <textarea name="landingNotes" rows="3" maxlength="2000">${esc(fix ? ev.landingNotes || '' : '')}</textarea></label>
       <p id="msg" role="alert"></p>
       <div class="bar">
         <button type="submit">שמירת הדיווח</button>
@@ -238,11 +243,16 @@ export function drawCloseForm(root, ev, { me, signers }, done) {
     const button = form.querySelector('button[type=submit]');
     button.disabled = true;
     const batch = writeBatch(db);
-    batch.update(doc(db, 'events', ev.id), {
-      status: 'completed', ...r, signedTotal,
-      closedBy: me.uid, closedAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: me.uid,
-    });
-    audit(batch, me, 'event.close', ev, { arrived: r.arrived, signedTotal });
+    const stamp = { updatedAt: serverTimestamp(), updatedBy: me.uid };
+    if (fix) {
+      const changes = diffFields(ev, { ...r, signedTotal }, ['arrived', 'signedTotal', 'signerResults', 'landingNotes']);
+      if (!Object.keys(changes).length) { done(false); return; }
+      batch.update(doc(db, 'events', ev.id), { ...r, signedTotal, correctedBy: me.uid, correctedAt: serverTimestamp(), ...stamp });
+      audit(batch, me, 'event.fix', ev, changes);
+    } else {
+      batch.update(doc(db, 'events', ev.id), { status: 'completed', ...r, signedTotal, closedBy: me.uid, closedAt: serverTimestamp(), ...stamp });
+      audit(batch, me, 'event.close', ev, { arrived: r.arrived, signedTotal });
+    }
     let queued;
     try {
       queued = await commit(batch);

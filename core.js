@@ -574,6 +574,12 @@ export function validateClose(f) {
   return '';
 }
 
+// תיקון דיווח שגוי: מי שדיווח, או מי שפותח נחיתות (מנהל). החוקים אוכפים את אותו דבר
+export function canFixReport(ev, me) {
+  return ev?.status === 'completed' && can('closeLandings', me)
+    && (ev.closedBy === me?.uid || can('createLandings', me));
+}
+
 // ---------- ביצועים (האפיון §9.4) ----------
 // תאריך של יום מתוך מחרוזת או Timestamp של Firestore
 export function isoDay(v) {
@@ -690,7 +696,7 @@ export const AUDIT_ACTIONS = {
   'company.create': 'תאגיד חדש', 'company.update': 'עריכת תאגיד', 'company.delete': 'מחיקת תאגיד',
   'company.claim': 'לקיחת בעלות', 'company.release': 'שחרור בעלות', 'company.import': 'ייבוא מהדמו',
   'company.firstAccount': 'חשבון ראשון', 'meeting.create': 'תיעוד פגישה',
-  'event.create': 'פתיחת אירוע', 'event.update': 'עריכת אירוע', 'event.cancel': 'ביטול אירוע', 'event.close': 'דיווח סיום',
+  'event.create': 'פתיחת אירוע', 'event.update': 'עריכת אירוע', 'event.cancel': 'ביטול אירוע', 'event.close': 'דיווח סיום', 'event.fix': 'תיקון דיווח',
   'reward.apply': 'תנאי תגמול', 'reward.request': 'בקשת תגמול', 'reward.approve': 'אישור תגמול',
   'reward.reject': 'דחיית תגמול', 'reward.withdraw': 'ביטול בקשת תגמול', 'settings.update': 'יעדים ותקרות',
   'duty.set': 'שיבוץ בסבב', 'backup.export': 'גיבוי', 'user.create': 'משתמש חדש', 'user.update': 'עריכת משתמש', 'user.remove': 'הסרת גישה',

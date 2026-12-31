@@ -278,26 +278,35 @@ service cloud.firestore {
         && staffingOk(request.resource.data, null)
         && eventCompanyOk(request.resource.data, true);
 
+      // מתוכננת: עריכה, ביטול או דיווח. דווחה: רק תיקון הדיווח. בוטלה: סופי
       allow update: if isMember()
         && resource.data.domain in me().domains
-        && resource.data.status == 'scheduled' // נסגר או בוטל — סופי
         && validEvent(request.resource.data)
         && request.resource.data.domain == resource.data.domain
         && request.resource.data.companyId == resource.data.companyId
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.createdAt == resource.data.createdAt
-        && ((hasPerm('createLandings')
+        && ((resource.data.status == 'scheduled' && hasPerm('createLandings')
               && request.resource.data.status in ['scheduled', 'cancelled']
               && noClosing(request.resource.data)
               && staffingOk(request.resource.data, resource.data)
               && eventCompanyOk(request.resource.data, false))
-          || (hasPerm('closeLandings')
+          || (resource.data.status == 'scheduled' && hasPerm('closeLandings')
               && request.resource.data.status == 'completed'
               && closingOk(request.resource.data)
               && changedKeys().hasOnly(['status', 'arrived', 'signedTotal', 'signerResults',
-                   'landingNotes', 'closedBy', 'closedAt', 'updatedAt', 'updatedBy'])));
+                   'landingNotes', 'closedBy', 'closedAt', 'updatedAt', 'updatedBy']))
+          // תיקון דיווח שגוי: מי שדיווח, או מי שפותח נחיתות. רק המספרים וההערות; נרשם ביומן
+          || (resource.data.status == 'completed' && hasPerm('closeLandings')
+              && (resource.data.closedBy == request.auth.uid || hasPerm('createLandings'))
+              && request.resource.data.status == 'completed'
+              && reportOk(request.resource.data)
+              && request.resource.data.correctedBy == request.auth.uid
+              && request.resource.data.correctedAt == request.time
+              && changedKeys().hasOnly(['arrived', 'signedTotal', 'signerResults', 'landingNotes',
+                   'correctedBy', 'correctedAt', 'updatedAt', 'updatedBy'])));
 
-      // ponytail: נחיתה לא נמחקת — מבטלים (status: cancelled). תיקון סגירה: בעתיד, בידי מנהל
+      // ponytail: נחיתה לא נמחקת — מבטלים (status: cancelled)
       allow delete: if false;
     }
 
@@ -306,7 +315,8 @@ service cloud.firestore {
           'agentUid', 'agentName', 'workerCount', 'nationality', 'flightNumber', 'contactPerson',
           'signers', 'signersNeededAuto', 'signersNeeded', 'signersNeededBy', 'signersNeededByName',
           'translator', 'notes', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy',
-          'arrived', 'signedTotal', 'signerResults', 'landingNotes', 'closedBy', 'closedAt'])
+          'arrived', 'signedTotal', 'signerResults', 'landingNotes', 'closedBy', 'closedAt',
+          'correctedBy', 'correctedAt'])
         && d.type == 'landing'
         && d.status in ['scheduled', 'completed', 'cancelled']
         && d.domain in ['building', 'agriculture'] && d.domain in me().domains
@@ -331,14 +341,19 @@ service cloud.firestore {
     }
 
     function noClosing(d) {
-      return !d.keys().hasAny(['arrived', 'signedTotal', 'signerResults', 'landingNotes', 'closedBy', 'closedAt']);
+      return !d.keys().hasAny(['arrived', 'signedTotal', 'signerResults', 'landingNotes', 'closedBy', 'closedAt',
+          'correctedBy', 'correctedAt']);
     }
 
-    function closingOk(d) {
+    function reportOk(d) {
       return d.arrived is int && d.arrived >= 0 && d.arrived <= 1000
         && d.signedTotal is int && d.signedTotal >= 0 && d.signedTotal <= d.arrived
         && d.signerResults is list && d.signerResults.size() <= 50
-        && d.landingNotes is string && d.landingNotes.size() <= 2000
+        && d.landingNotes is string && d.landingNotes.size() <= 2000;
+    }
+
+    function closingOk(d) {
+      return reportOk(d)
         && d.closedBy == request.auth.uid && d.closedAt == request.time
         && timestamp.date(int(d.date.split('-')[0]), int(d.date.split('-')[1]), int(d.date.split('-')[2])) < request.time + duration.value(1, 'd');
     }

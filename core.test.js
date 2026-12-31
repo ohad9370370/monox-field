@@ -770,3 +770,17 @@ test('כל קבצי האפליקציה תקינים תחבירית כמודול'
   const sw = spawnSync(process.execPath, ['--check', 'sw.js'], { encoding: 'utf8' }); // sw.js הוא סקריפט רגיל
   assert.equal(sw.status, 0, sw.stderr);
 });
+
+import { canFixReport } from './core.js';
+
+test('canFixReport: מי שדיווח או מנהל; לא נחיתה פתוחה; לא איש שטח אחר', () => {
+  const ev = { status: 'completed', closedBy: 'a' };
+  const field = (uid) => ({ uid, profile: 'field', perms: defaultPermsFor('field') });
+  const boss = { uid: 'm', profile: 'manager', perms: permsForProfile('manager') };
+  assert.equal(canFixReport(ev, field('a')), true);
+  assert.equal(canFixReport(ev, field('b')), false);
+  assert.equal(canFixReport(ev, boss), true);
+  assert.equal(canFixReport({ ...ev, status: 'scheduled' }, boss), false);
+  assert.equal(canFixReport({ ...ev, status: 'cancelled' }, field('a')), false);
+  assert.equal(canFixReport(ev, { ...field('a'), perms: { ...defaultPermsFor('field'), closeLandings: false } }), false);
+});
